@@ -645,16 +645,18 @@ The Proposed `projectkoios.ingestion.reference-evidence@0.1.0` projection is a
 bounded, canonical JSON summary of one exact completed extraction, one
 `automated_unreviewed` clean-transcript result, and one recorded passing
 complete derivation audit. It exposes source blob/hash/byte/media identity,
-extraction manifest/document/status/generator evidence, transcript result and
-producer evidence, and exact audit scope/status/identity. It
-contains artifact digests and complete named lineage but no source locator,
-filename, workspace path, protected text, or machine locator.
+extraction manifest/document/status/generator evidence, transcript `result_id`
+as the audited `clean-transcript-result` lineage identity, the required
+`clean_transcripts` audit layer count, producer evidence, and exact audit
+scope/status/identity. It contains artifact digests and complete named lineage
+but no source locator, filename, workspace path, protected text, or machine
+locator.
 
 `ReferenceEvidenceProjectionActionizer` rejects mismatched-source,
 contradictory, incomplete, failed-audit, and noncanonical artifact inputs.
 `ReferenceEvidenceJsonContract` strictly rejects unknown fields, noncanonical
-JSON, unsupported versions or artifact generations, inconsistent identities,
-incomplete records, and bounded resource violations.
+JSON, unsupported contract, schema, generator, or dependent contract versions,
+inconsistent identities, incomplete records, and bounded resource violations.
 `ReferenceEvidenceVerificationActionizer` binds the record to a consumer-known
 source hash/size/media type and optionally to exact producer artifact bytes.
 Recorded passing audit remains explicitly distinct from independent
