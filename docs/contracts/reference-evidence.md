@@ -34,10 +34,13 @@ subjects are the ingestion producer, strict parser/verifier, and the separate
 references-owned consumer adapter.
 
 This projection evaluates the single canonical clean-transcript result. Its
-transcript member records the exact result identity, producer provenance,
+transcript member records the exact `result_id`, producer provenance,
 configuration digest, text identity, status, warnings, and layout/transcription
-lineage. It has no clean-transcript generation or compatibility-version field.
-Unknown legacy keys fail strict parsing rather than selecting an old shape.
+lineage. The `result_id` is the `clean-transcript-result` identity required in
+the derivation-audit lineage, whose clean-transcript layer-count key is
+`clean_transcripts`. It has no transcript `artifact_id`, `artifact_generation`,
+or `contract_version` field. Unknown legacy keys fail strict parsing rather
+than selecting an old shape.
 
 ## Producer input and lineage
 
@@ -68,13 +71,14 @@ The immutable record contains:
 - exact extraction-artifact digest/length, extraction contract, manifest and
   document identities, status, extractor version, configuration identity, and
   warning count;
-- exact serialized clean-transcript digest/length, result identity,
-  `automated_unreviewed` status, structured-transcription and ordered-layout
-  identities, consolidated-text digest/length, projector provenance,
-  configuration digest, and warning count;
+- exact serialized clean-transcript digest/length, `result_id` as the
+  `clean-transcript-result` lineage identity, `automated_unreviewed` status,
+  structured-transcription and ordered-layout identities, consolidated-text
+  digest/length, projector provenance, configuration digest, and warning count;
 - exact derivation-audit artifact digest/length, contract/report/status and
-  validator versions, complete audited artifact identities and layer counts,
-  finding count, the scope `recorded_producer_derivation_audit`, and
+  validator versions, complete audited artifact identities and required layer
+  counts including `clean_transcripts`, finding count, the
+  `recorded_producer_derivation_audit` scope, and
   `independently_revalidated: false`; and
 - explicit authority limitations.
 
@@ -96,8 +100,7 @@ The public parser MUST reject:
 - malformed UTF-8/JSON, duplicate fields, unknown fields, excessive nesting,
   or oversized input;
 - noncanonical serialization or inconsistent content identity;
-- unknown contract, schema, generator, transcript-generation, or dependent
-  contract versions;
+- unknown contract, schema, generator, or dependent contract versions;
 - incomplete or unsupported records presented for reuse;
 - contradictory extraction, transcript, audit, status, or lineage fields; and
 - absent required audit coverage.

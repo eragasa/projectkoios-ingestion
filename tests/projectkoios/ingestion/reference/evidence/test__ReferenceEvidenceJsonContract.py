@@ -78,17 +78,21 @@ def test__reference_evidence_json__changed_record_changes_bytes(
     (
         # An extra root field proves the root schema is closed.
         pytest.param("unknown_root_field", "unknown fields", id="unknown-root"),
-        # A removed generation key must not silently select a legacy shape.
+        # Removed transcript keys must not silently select a legacy shape.
         pytest.param(
-            "removed_generation_key",
+            "removed_artifact_id_key",
             "unknown fields",
-            id="removed-generation",
+            id="removed-artifact-id",
         ),
-        # A removed dependent contract key must remain unsupported.
         pytest.param(
-            "removed_contract_key",
+            "removed_artifact_generation_key",
             "unknown fields",
-            id="removed-contract",
+            id="removed-artifact-generation",
+        ),
+        pytest.param(
+            "removed_contract_version_key",
+            "unknown fields",
+            id="removed-contract-version",
         ),
         # A future contract version cannot be interpreted as version 0.1.0.
         pytest.param(
@@ -125,10 +129,13 @@ def test__reference_evidence_json__strict_parse_rejects_mutation(
     if mutation == "unknown_root_field":
         value["external"] = True
         payload = CanonicalJsonSerializer.serialize_text(value).encode()
-    elif mutation == "removed_generation_key":
+    elif mutation == "removed_artifact_id_key":
+        value["transcript"]["artifact_id"] = "legacy-clean-transcript-artifact"
+        payload = CanonicalJsonSerializer.serialize_text(value).encode()
+    elif mutation == "removed_artifact_generation_key":
         value["transcript"]["artifact_generation"] = 1
         payload = CanonicalJsonSerializer.serialize_text(value).encode()
-    elif mutation == "removed_contract_key":
+    elif mutation == "removed_contract_version_key":
         value["transcript"]["contract_version"] = "1.0"
         payload = CanonicalJsonSerializer.serialize_text(value).encode()
     elif mutation == "unsupported_version":
