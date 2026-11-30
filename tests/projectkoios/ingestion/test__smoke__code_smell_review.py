@@ -241,6 +241,15 @@ from projectkoios.ingestion.transcript.reading.evidence.projection.request impor
 from projectkoios.ingestion.transcript.reading.evidence.projection.result import (  # noqa: E501
     ReadingEvidenceProjectionResult,
 )
+from projectkoios.ingestion.transcript.reading.readiness.observation.actionizer import (  # noqa: E501
+    ReadingReadinessObservationActionizer,
+)
+from projectkoios.ingestion.transcript.reading.readiness.observation.request import (  # noqa: E501
+    ReadingReadinessObservationRequest,
+)
+from projectkoios.ingestion.transcript.reading.readiness.observation.result import (  # noqa: E501
+    ReadingReadinessObservationResult,
+)
 
 pytestmark = pytest.mark.smoke
 
@@ -282,6 +291,7 @@ _MIGRATED_SCOPES = (
     _SOURCE_ROOT / "tables/structure",
     _SOURCE_ROOT / "textbooks",
     _SOURCE_ROOT / "transcript/reading/evidence",
+    _SOURCE_ROOT / "transcript/reading/readiness",
     _SOURCE_ROOT / "transcription",
 )
 _NO_PRIVATE_MEMBER_FUNCTION_SCOPES = (
@@ -302,6 +312,7 @@ _NO_PRIVATE_MEMBER_FUNCTION_SCOPES = (
     _SOURCE_ROOT / "reference/evidence",
     _SOURCE_ROOT / "reference/page/location",
     _SOURCE_ROOT / "transcript/reading/evidence",
+    _SOURCE_ROOT / "transcript/reading/readiness",
     _SOURCE_ROOT / "transcription",
 )
 _NO_STATIC_UTILITY_METHOD_SCOPES = (
@@ -319,6 +330,7 @@ _NO_PUBLIC_RAW_TUPLE_FIELD_SCOPES = (
     _SOURCE_ROOT / "reference/evidence",
     _SOURCE_ROOT / "reference/page/location",
     _SOURCE_ROOT / "transcript/reading/evidence",
+    _SOURCE_ROOT / "transcript/reading/readiness",
 )
 _NO_CROSS_MODULE_PRIVATE_IMPORT_SCOPES = (
     _SOURCE_ROOT / "page/projection",
@@ -338,6 +350,7 @@ _NO_CROSS_MODULE_PRIVATE_IMPORT_SCOPES = (
     _SOURCE_ROOT / "reference/evidence",
     _SOURCE_ROOT / "reference/page/location",
     _SOURCE_ROOT / "transcript/reading/evidence",
+    _SOURCE_ROOT / "transcript/reading/readiness",
     _SOURCE_ROOT / "transcription",
 )
 _EXTERNAL_STATIC_UTILITY_METHODS: frozenset[tuple[str, str, str]] = frozenset()
@@ -625,6 +638,16 @@ _ACTIONIZED_OPERATIONS = (
         actionizer_type=ReadingEvidenceProjectionActionizer,
         actionizer_base=DataObjectActionizer,
         result_type=ReadingEvidenceProjectionResult,
+        result_base=AbstractDataObjectActionResult,
+        stateless_actionizer=True,
+    ),
+    _ActionizedOperation(
+        name="reading_readiness_observation",
+        request_type=ReadingReadinessObservationRequest,
+        request_base=DataObjectActionRequest,
+        actionizer_type=ReadingReadinessObservationActionizer,
+        actionizer_base=DataObjectActionizer,
+        result_type=ReadingReadinessObservationResult,
         result_base=AbstractDataObjectActionResult,
         stateless_actionizer=True,
     ),

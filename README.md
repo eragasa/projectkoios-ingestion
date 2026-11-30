@@ -75,8 +75,13 @@ artifacts are checked before reuse and are not silently replaced.
 
 These checks establish consistency of the software records; they do not show
 that extracted text is correct, that OCR is adequate, or that a derived result
-is scientifically valid. A validated native-text corpus is not an OCR corpus,
-equation corpus, embedding index, or RAG system. See
+is scientifically valid. High text density does not establish reading
+completeness, especially when displayed mathematics remains unresolved or
+omitted. The paper-reading readiness observation makes document scope, note
+scope, native/OCR evidence, mathematical limitations, and the unreviewed
+machine boundary explicit; it does not accept readiness. A validated
+native-text corpus is not an OCR corpus, equation corpus, embedding index, or
+RAG system. See
 [`docs/native-text-corpus.md`](docs/native-text-corpus.md) for the preparation
 boundary and later-stage responsibilities. PyMuPDF, OCR engines, and model
 executables are not security sandboxes. Processing untrusted documents may require operating-system
@@ -111,6 +116,7 @@ interchange boundary rather than the canonical Koios evidence contract.
 - [Architecture](docs/architecture/index.md)
 - [Current ingestion architecture](docs/architecture/projectkoios/ingestion/index.md)
 - [Contract catalog](docs/contracts/README.md)
+- [Paper-reading readiness observation](docs/contracts/reading-readiness.md)
 - [PDF byte extraction](docs/pdf-byte-extraction.md)
 - [Native-text corpus preparation](docs/native-text-corpus.md)
 - [Tesseract configuration](docs/tesseract.md)
