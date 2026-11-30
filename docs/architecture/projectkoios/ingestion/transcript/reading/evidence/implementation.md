@@ -77,6 +77,10 @@ All external values and aggregate work are bounded and semantically validated be
 
 MongoDB schema evolution is handled only by the explicit side-by-side versioned migration hierarchy. Core readers never decode old schemas.
 
+## Adjacent reading-readiness observation
+
+`projectkoios.ingestion.transcript.reading.readiness` consumes the current projection result without changing this schema. It declares full-document, page-window, or partial-excerpt document scope separately from note scope; observes native/OCR selection and existing mathematical limitations; and remains explicitly machine-unreviewed. It is not a persistence generation or compatibility layer.
+
 ## Exclusions
 
 The package does not own model execution, retries, leases, checkpoints, concurrency, approvals, database migration orchestration, Search chunks, embeddings, ranking, rights, publication, or scientific acceptance.

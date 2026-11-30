@@ -10,6 +10,15 @@ by `projectkoios-ingestion`.
 | `projectkoios.ingestion.reference-page-locator` | [`reference-page-locator.md`](reference-page-locator.md#contract-metadata) | Bounded whole-token page navigation over exact transcript evidence |
 | `projectkoios.ingestion.reference-claim-candidate` | [`reference-claim-candidate.md`](reference-claim-candidate.md#contract-metadata) | Payload-free claim-to-page candidate evidence requiring manual review |
 
+## Owner-internal implementation candidates
+
+[`reading-readiness.md`](reading-readiness.md) documents an implemented
+owner-internal candidate for explicit document/note scope and
+machine-observed native/OCR/mathematical limitations. It is not part of the
+stable proposal/accepted-contract table above, is not registered in the
+cross-repository catalog, and does not establish release, acceptance, or
+consumer adoption.
+
 The existing [`../contracts.md`](../contracts.md) remains the legacy aggregate
 for implemented ingestion contracts. It is not moved by this documentation
 migration because active local work extends it. Future accepted contracts may
