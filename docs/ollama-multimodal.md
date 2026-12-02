@@ -2,10 +2,12 @@
 
 `OllamaMultimodalRegionProcessor` is the concrete ingestion-owned adapter for
 bounded, non-deterministic transcription of exact `RenderedRegion` PNG evidence.
-Its implementation and public API live under
-`projectkoios.ingestion.integrations.ollama`. It does not select pages, extract
-PDFs, detect unresolved content,
-accept model output, proofread text, or publish artifacts. Application policy must perform
+Its ingestion API lives under
+`projectkoios.ingestion.integrations.ollama` and composes the stable generic
+boundary in `projectkoios.llm.inference.ollama` (documented in
+`docs/ollama-inference.md`). It does not select pages, extract PDFs, detect
+unresolved content, accept model output, proofread text, or publish artifacts.
+Application policy must perform
 those operations externally. A live invocation must be gated by the
 application's explicit `--apply` mode and explicit Ollama configuration; there
 is no hosted-provider, alternate-model, OCR, or other fallback.
@@ -105,7 +107,7 @@ renderer.render(
 region without changing its bytes or evidence:
 
 ```python
-from projectkoios.ingestion.integrations.ollama.base import OllamaRequestOptions
+from projectkoios.llm.inference.ollama import OllamaRequestOptions
 from projectkoios.ingestion.integrations.ollama.multimodal.base import (
     OllamaMultimodalConfiguration,
     OllamaMultimodalLimits,
@@ -169,10 +171,12 @@ postflight-mismatched invocation is explicitly non-cacheable.
 
 There is no aggregate `OllamaMultimodalContract`. The request builds and
 validates its prompt and identity; the result constructs and validates complete
-or failed coverage; identity classes own their identity rules; and the region
-processor owns HTTP/chat parsing and response bounds. Compound operation
-outcomes such as preflight and model-list verification are immutable named
-result objects, not positional result tuples.
+or failed coverage; and identity classes own their identity rules. The region
+processor owns image selection evidence, PNG/pixel limits, encoding, the prompt
+and response schema, coverage, and ingestion result/cache identities. It
+composes the public `projectkoios.llm.inference.ollama` client for HTTP/chat
+transport, byte/time bounds, strict JSON, preflight/postflight verification,
+raw response identities, and provider failures.
 
 Contract names and versions are class members of their owning objects. They
 participate in stable identities, and the publication result records its
@@ -182,7 +186,8 @@ silently replacing the meaning of an older artifact.
 
 ## Local transport and model verification
 
-`LoopbackOllamaHttpTransport` uses direct `http.client` connections. Endpoints
+`projectkoios.llm.inference.ollama.LoopbackOllamaHttpTransport` uses direct
+`http.client` connections. Endpoints
 are restricted to normalized loopback HTTP hosts, credentials and endpoint
 paths are rejected, the connected peer is rechecked as loopback, environment
 proxies are not consulted, and redirects are returned rather than followed.
@@ -194,7 +199,8 @@ keys, non-RFC constants, non-finite values, invalid Unicode, and forbidden
 control characters; malformed untrusted data becomes complete non-cacheable
 failure coverage rather than escaping the adapter boundary.
 
-Before chat, the processor performs bounded requests in this order:
+Before chat, the composed generic client performs bounded requests in this
+order:
 
 1. `GET /api/version`, exactly matching `expected_ollama_version`;
 2. `GET /api/tags`, finding one exact model name with the expected bare 64-hex

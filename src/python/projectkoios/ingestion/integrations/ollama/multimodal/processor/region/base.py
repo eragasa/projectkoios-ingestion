@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import json
 import math
 from typing import Any
 
@@ -42,6 +41,26 @@ from projectkoios.ingestion.integrations.ollama.transport.http import (
     LoopbackOllamaHttpTransport,
 )
 from projectkoios.ingestion.json.canonical import CanonicalJsonSerializer
+from projectkoios.llm.inference.ollama import (
+    OllamaChatMessage as GenericOllamaChatMessage,
+)
+from projectkoios.llm.inference.ollama import (
+    OllamaInferenceClient,
+    OllamaInferenceConfiguration,
+    OllamaInferenceLimits,
+    OllamaInferenceRequest,
+    OllamaInferenceStatus,
+    OllamaJsonError,
+    OllamaJsonLimits,
+    parse_strict_json_object,
+    validate_untrusted_text,
+)
+from projectkoios.llm.inference.ollama import (
+    OllamaInferenceFailure as GenericOllamaInferenceFailure,
+)
+from projectkoios.llm.inference.ollama import (
+    OllamaInferenceFailureKind as GenericOllamaInferenceFailureKind,
+)
 
 from .identity import OllamaMultimodalRegionProcessorIdentity
 from .model_list.model import OllamaModelDescriptor
@@ -158,7 +177,7 @@ class OllamaMultimodalRegionProcessor(
     def action(
         self, *, request: OllamaMultimodalRegionProcessingRequest
     ) -> OllamaMultimodalRegionProcessingResult:
-        """Process one complete multimodal request."""
+        """Process one ingestion request through the public boundary."""
         if not isinstance(request, OllamaMultimodalRegionProcessingRequest):
             raise TypeError(
                 "request must be OllamaMultimodalRegionProcessingRequest"
@@ -170,142 +189,135 @@ class OllamaMultimodalRegionProcessor(
             return OllamaMultimodalRegionProcessingResult.failed(
                 request, identity, failure, empty_metadata, None, None
             )
-        try:
-            preflight = self._verify_preflight()
-        except OllamaTransportError as error:
-            return OllamaMultimodalRegionProcessingResult.failed(
-                request,
-                identity,
-                OllamaMultimodalFailure.from_transport(error, "metadata"),
-                empty_metadata,
-                None,
-                None,
-            )
-        if preflight.failure is not None:
-            return OllamaMultimodalRegionProcessingResult.failed(
-                request,
-                identity,
-                preflight.failure,
-                preflight.metadata_responses,
-                None,
-                None,
-            )
-        if preflight.observed_version is None:
-            raise RuntimeError("successful preflight omitted its version")
-        metadata_responses = preflight.metadata_responses
 
-        chat_body = self._chat_body(request, self.configuration)
-        if len(chat_body) > self.configuration.limits.max_request_bytes:
-            return OllamaMultimodalRegionProcessingResult.failed(
-                request,
-                identity,
-                OllamaMultimodalFailure(
-                    kind=OllamaMultimodalFailureKind.INPUT_LIMIT,
-                    code="ollama.chat.request_too_large",
-                    message="Ollama chat request exceeds configured byte limit",
-                    retryable=False,
-                ),
-                metadata_responses,
-                None,
-                None,
-            )
-        try:
-            response = self._request(
-                method="POST",
-                path="/api/chat",
-                body=chat_body,
-                max_response_bytes=self.configuration.limits.max_response_bytes,
-            )
-        except OllamaTransportError as error:
-            return OllamaMultimodalRegionProcessingResult.failed(
-                request,
-                identity,
-                OllamaMultimodalFailure.from_transport(error, "chat"),
-                metadata_responses,
-                None,
-                None,
-            )
-        raw_identity = OllamaRawResponseIdentity(
-            http_body_sha256=OllamaPromptRecord._sha256_bytes(response.body),
-            http_body_byte_length=len(response.body),
-            assistant_content_sha256=None,
-            assistant_content_utf8_byte_length=None,
-        )
-        try:
-            postflight = self._verify_postflight_digest()
-        except OllamaTransportError as error:
-            return OllamaMultimodalRegionProcessingResult.failed(
-                request,
-                identity,
-                OllamaMultimodalFailure.from_transport(
-                    error, "postflight_metadata"
-                ),
-                metadata_responses,
-                None,
-                raw_identity,
-            )
-        metadata_responses += (postflight.response_identity,)
-        if postflight.failure is not None:
-            return OllamaMultimodalRegionProcessingResult.failed(
-                request,
-                identity,
-                postflight.failure,
-                metadata_responses,
-                None,
-                raw_identity,
-            )
-        model_verification = OllamaModelVerification(
-            ollama_version=preflight.observed_version,
+        generic_configuration = OllamaInferenceConfiguration(
+            endpoint=self.configuration.endpoint,
             model_name=self.configuration.model_name,
             expected_model_digest=self.configuration.expected_model_digest,
-            preflight_observed_digest=(
-                self.configuration.expected_model_digest
+            expected_runtime_version=(
+                self.configuration.expected_ollama_version
             ),
-            postflight_observed_digest=(
-                self.configuration.expected_model_digest
+            required_capabilities=tuple(sorted(OLLAMA_REQUIRED_CAPABILITIES)),
+            options=self.configuration.options,
+            limits=OllamaInferenceLimits(
+                max_request_bytes=self.configuration.limits.max_request_bytes,
+                max_metadata_response_bytes=(
+                    self.configuration.limits.max_metadata_response_bytes
+                ),
+                max_response_bytes=(
+                    self.configuration.limits.max_response_bytes
+                ),
+                json=OllamaJsonLimits(
+                    maximum_depth=_HARD_MAX_JSON_DEPTH,
+                    maximum_items=_HARD_MAX_JSON_ITEMS,
+                    maximum_string_bytes=_HARD_MAX_JSON_STRING_BYTES,
+                    maximum_total_string_bytes=16_000_000,
+                    maximum_number_characters=(_HARD_MAX_JSON_INTEGER_DIGITS),
+                ),
             ),
-            advertised_capabilities=tuple(sorted(preflight.capabilities)),
-            status=(
-                OllamaModelVerificationStatus.EXPECTED_DIGEST_VERIFIED_BEFORE_AND_AFTER
+            connect_timeout_seconds=(
+                self.configuration.connect_timeout_seconds
             ),
-            limitation="non_atomic_tag_to_chat_binding",
+            read_timeout_seconds=self.configuration.read_timeout_seconds,
         )
-        response_failure = self._validate_http_response(response, "chat")
-        if response_failure is not None:
+        generic_request = OllamaInferenceRequest.create(
+            messages=(
+                GenericOllamaChatMessage(
+                    role="user",
+                    content=request.prompt.text,
+                    images=tuple(
+                        base64.b64encode(
+                            selection.rendered_region.content
+                        ).decode("ascii")
+                        for selection in request.selections
+                    ),
+                ),
+            ),
+            response_format=self._response_schema(),
+        )
+        generic_result = OllamaInferenceClient(
+            configuration=generic_configuration,
+            transport=self.transport,
+        ).infer(generic_request)
+        metadata_responses = tuple(
+            OllamaMetadataResponseIdentity(
+                stage=OllamaMetadataStage(value.stage.value),
+                path=value.path,
+                http_body_sha256=value.http_body_sha256,
+                http_body_byte_length=value.http_body_byte_length,
+            )
+            for value in generic_result.metadata_responses
+        )
+        raw_identity = (
+            None
+            if generic_result.raw_response is None
+            else OllamaRawResponseIdentity(
+                http_body_sha256=(generic_result.raw_response.http_body_sha256),
+                http_body_byte_length=(
+                    generic_result.raw_response.http_body_byte_length
+                ),
+                assistant_content_sha256=(
+                    generic_result.raw_response.assistant_content_sha256
+                ),
+                assistant_content_utf8_byte_length=(
+                    generic_result.raw_response.assistant_content_utf8_byte_length
+                ),
+            )
+        )
+        model_verification = (
+            None
+            if generic_result.model_verification is None
+            else OllamaModelVerification(
+                ollama_version=(
+                    generic_result.model_verification.runtime_version
+                ),
+                model_name=generic_result.model_verification.model_name,
+                expected_model_digest=(
+                    generic_result.model_verification.expected_model_digest
+                ),
+                preflight_observed_digest=(
+                    generic_result.model_verification.preflight_observed_digest
+                ),
+                postflight_observed_digest=(
+                    generic_result.model_verification.postflight_observed_digest
+                ),
+                advertised_capabilities=(
+                    generic_result.model_verification.advertised_capabilities
+                ),
+                status=(
+                    OllamaModelVerificationStatus.EXPECTED_DIGEST_VERIFIED_BEFORE_AND_AFTER
+                ),
+                limitation=generic_result.model_verification.limitation,
+            )
+        )
+        if generic_result.status is OllamaInferenceStatus.FAILED:
+            if generic_result.failure is None:
+                raise RuntimeError("failed generic inference omitted failure")
             return OllamaMultimodalRegionProcessingResult.failed(
                 request,
                 identity,
-                response_failure,
+                self._ingestion_failure(generic_result.failure),
                 metadata_responses,
                 model_verification,
                 raw_identity,
             )
+        if (
+            generic_result.assistant_content is None
+            or model_verification is None
+            or raw_identity is None
+        ):
+            raise RuntimeError("complete generic inference omitted evidence")
         try:
-            content = self._parse_chat_envelope(
-                response.body, self.configuration.model_name
-            )
-            content_bytes = content.encode("utf-8")
-            raw_identity = OllamaRawResponseIdentity(
-                http_body_sha256=raw_identity.http_body_sha256,
-                http_body_byte_length=raw_identity.http_body_byte_length,
-                assistant_content_sha256=OllamaPromptRecord._sha256_bytes(
-                    content_bytes
-                ),
-                assistant_content_utf8_byte_length=len(content_bytes),
-            )
             selection_results = self._parse_proposals(
-                content, request, self.configuration.limits
+                generic_result.assistant_content,
+                request,
+                self.configuration.limits,
             )
         except _ResponseIssue as error:
             return OllamaMultimodalRegionProcessingResult.failed(
                 request,
                 identity,
-                OllamaMultimodalFailure(
-                    kind=error.kind,
-                    code=error.code,
-                    message=error.message,
-                    retryable=False,
-                ),
+                error.as_failure(),
                 metadata_responses,
                 model_verification,
                 raw_identity,
@@ -339,6 +351,55 @@ class OllamaMultimodalRegionProcessor(
             model_verification,
             raw_identity,
             selection_results,
+        )
+
+    @staticmethod
+    def _ingestion_failure(
+        failure: GenericOllamaInferenceFailure,
+    ) -> OllamaMultimodalFailure:
+        kind = {
+            GenericOllamaInferenceFailureKind.INPUT_LIMIT: (
+                OllamaMultimodalFailureKind.INPUT_LIMIT
+            ),
+            GenericOllamaInferenceFailureKind.MODEL_MISSING: (
+                OllamaMultimodalFailureKind.MODEL_MISSING
+            ),
+            GenericOllamaInferenceFailureKind.RUNTIME_VERSION_MISMATCH: (
+                OllamaMultimodalFailureKind.BACKEND_VERSION_MISMATCH
+            ),
+            GenericOllamaInferenceFailureKind.MODEL_DIGEST_MISMATCH: (
+                OllamaMultimodalFailureKind.MODEL_DIGEST_MISMATCH
+            ),
+            GenericOllamaInferenceFailureKind.MODEL_CAPABILITY_MISMATCH: (
+                OllamaMultimodalFailureKind.MODEL_CAPABILITY_MISMATCH
+            ),
+            GenericOllamaInferenceFailureKind.TIMEOUT: (
+                OllamaMultimodalFailureKind.TIMEOUT
+            ),
+            GenericOllamaInferenceFailureKind.RESPONSE_LIMIT: (
+                OllamaMultimodalFailureKind.RESPONSE_LIMIT
+            ),
+            GenericOllamaInferenceFailureKind.HTTP_ERROR: (
+                OllamaMultimodalFailureKind.HTTP_ERROR
+            ),
+            GenericOllamaInferenceFailureKind.TRANSPORT_ERROR: (
+                OllamaMultimodalFailureKind.TRANSPORT_ERROR
+            ),
+            GenericOllamaInferenceFailureKind.PROTOCOL_ERROR: (
+                OllamaMultimodalFailureKind.PROTOCOL_ERROR
+            ),
+            GenericOllamaInferenceFailureKind.MALFORMED_RESPONSE: (
+                OllamaMultimodalFailureKind.MALFORMED_RESPONSE
+            ),
+            GenericOllamaInferenceFailureKind.OUTPUT_LIMIT: (
+                OllamaMultimodalFailureKind.OUTPUT_LIMIT
+            ),
+        }[failure.kind]
+        return OllamaMultimodalFailure(
+            kind=kind,
+            code=failure.code,
+            message=failure.message,
+            retryable=failure.retryable,
         )
 
     def process(
@@ -584,77 +645,24 @@ class OllamaMultimodalRegionProcessor(
     def _strict_json_object(
         payload: bytes | str, context: str
     ) -> dict[str, Any]:
-        def issue(code: str, message: str) -> _ResponseIssue:
-            return _ResponseIssue(
-                OllamaMultimodalFailureKind.MALFORMED_RESPONSE,
-                f"ollama.{context}.{code}",
-                f"Ollama {context} {message}",
-            )
-
-        def object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-            result: dict[str, Any] = {}
-            for key, value in pairs:
-                if key in result:
-                    raise issue(
-                        "duplicate_field", "contains a duplicate JSON field"
-                    )
-                result[key] = value
-            return result
-
-        def parse_constant(value: str) -> object:
-            raise issue(
-                "non_rfc_constant",
-                f"contains forbidden JSON constant {value}",
-            )
-
-        def parse_integer(value: str) -> int:
-            if len(value.lstrip("-")) > _HARD_MAX_JSON_INTEGER_DIGITS:
-                raise issue("integer_limit", "contains an oversized integer")
-            return int(value)
-
-        def parse_float(value: str) -> float:
-            if len(value) > _HARD_MAX_JSON_INTEGER_DIGITS:
-                raise issue("number_limit", "contains an oversized number")
-            parsed = float(value)
-            if not math.isfinite(parsed):
-                raise issue("non_finite_number", "contains a non-finite number")
-            return parsed
-
         try:
-            if isinstance(payload, bytes):
-                text = payload.decode("utf-8", errors="strict")
-            elif isinstance(payload, str):
-                payload.encode("utf-8", errors="strict")
-                text = payload
-            else:
-                raise TypeError("JSON payload must be bytes or text")
-            OllamaMultimodalRegionProcessor._validate_json_lexical_bounds(
-                text, context
+            return parse_strict_json_object(
+                payload,
+                context=f"ollama.{context}",
+                limits=OllamaJsonLimits(
+                    maximum_depth=_HARD_MAX_JSON_DEPTH,
+                    maximum_items=_HARD_MAX_JSON_ITEMS,
+                    maximum_string_bytes=_HARD_MAX_JSON_STRING_BYTES,
+                    maximum_total_string_bytes=_HARD_MAX_RESPONSE_BYTES,
+                    maximum_number_characters=(_HARD_MAX_JSON_INTEGER_DIGITS),
+                ),
             )
-            value = json.loads(
-                text,
-                object_pairs_hook=object_pairs,
-                parse_constant=parse_constant,
-                parse_int=parse_integer,
-                parse_float=parse_float,
-            )
-            OllamaMultimodalRegionProcessor._validate_json_tree(value, context)
-        except _ResponseIssue:
-            raise
-        except (
-            UnicodeError,
-            json.JSONDecodeError,
-            RecursionError,
-            TypeError,
-            ValueError,
-            OverflowError,
-        ) as error:
-            raise issue(
-                "invalid_json", "is not valid bounded UTF-8 JSON"
+        except OllamaJsonError as error:
+            raise _ResponseIssue(
+                OllamaMultimodalFailureKind.MALFORMED_RESPONSE,
+                error.code,
+                error.message,
             ) from error
-        if not isinstance(value, dict):
-            raise issue("not_object", "must be a JSON object")
-        return value
 
     @staticmethod
     def _validate_json_lexical_bounds(text: str, context: str) -> None:
@@ -759,33 +767,19 @@ class OllamaMultimodalRegionProcessor(
         allow_line_controls: bool,
     ) -> int:
         try:
-            encoded = value.encode("utf-8", errors="strict")
-        except UnicodeError as error:
-            raise _ResponseIssue(
-                OllamaMultimodalFailureKind.MALFORMED_RESPONSE,
-                f"ollama.{context}.invalid_unicode",
-                f"Ollama {context} contains invalid Unicode",
-            ) from error
-        if len(encoded) > maximum:
-            raise _ResponseIssue(
-                OllamaMultimodalFailureKind.OUTPUT_LIMIT,
-                f"ollama.{context}.text_bytes",
-                f"Ollama {context} text exceeds its byte limit",
+            return validate_untrusted_text(
+                context=f"ollama.{context}",
+                value=value,
+                maximum_bytes=maximum,
+                allow_line_controls=allow_line_controls,
             )
-        allowed = {"\t", "\n", "\r"} if allow_line_controls else set()
-        if any(
-            (
-                (ord(character) < 32 and character not in allowed)
-                or 127 <= ord(character) <= 159
+        except OllamaJsonError as error:
+            kind = (
+                OllamaMultimodalFailureKind.OUTPUT_LIMIT
+                if error.code.endswith(".text_bytes")
+                else OllamaMultimodalFailureKind.MALFORMED_RESPONSE
             )
-            for character in value
-        ):
-            raise _ResponseIssue(
-                OllamaMultimodalFailureKind.MALFORMED_RESPONSE,
-                f"ollama.{context}.control_character",
-                f"Ollama {context} contains a forbidden control character",
-            )
-        return len(encoded)
+            raise _ResponseIssue(kind, error.code, error.message) from error
 
     @staticmethod
     def _validate_http_response(
