@@ -142,17 +142,19 @@ class OllamaLayoutAnnotator(LayoutAnnotationModelActionizer):
         if type(request) is not LayoutAnnotationModelRequest:
             raise TypeError("request must be LayoutAnnotationModelRequest")
         request_document = request.document_bytes()
-        resource_failure = self._resource_failure(request)
+        resource_failure = _resource_failure(request)
         if resource_failure is not None:
-            return self._failed(
+            return _failed(
                 request,
                 request_document,
                 LayoutAnnotationModelInvocationFailureKind.RESOURCE_MISMATCH,
                 resource_failure,
             )
-        image_bytes, image_failure = self._resolve_image(request.image)
+        image_bytes, image_failure = _resolve_image(
+            self._image_byte_resolver, request.image
+        )
         if image_failure is not None or image_bytes is None:
-            return self._failed(
+            return _failed(
                 request,
                 request_document,
                 LayoutAnnotationModelInvocationFailureKind.INPUT_UNAVAILABLE,
@@ -212,54 +214,54 @@ class OllamaLayoutAnnotator(LayoutAnnotationModelActionizer):
             )
         if provider_result.failure is None:
             raise RuntimeError("failed Ollama inference omitted its failure")
-        return self._failed(
+        return _failed(
             request,
             request_document,
             _PROVIDER_FAILURE_KINDS[provider_result.failure.kind],
             provider_result.failure.code,
         )
 
-    @staticmethod
-    def _resource_failure(
-        request: LayoutAnnotationModelRequest,
-    ) -> str | None:
-        if request.resource.provider_name != OLLAMA_BACKEND_NAME:
-            return "ollama.layout.provider_name_mismatch"
-        if request.resource.runtime_name != OLLAMA_BACKEND_NAME:
-            return "ollama.layout.runtime_name_mismatch"
-        return None
 
-    def _resolve_image(
-        self, reference: ManagedArtifactReference
-    ) -> tuple[bytes | None, str | None]:
-        if reference.media_type not in _IMAGE_MEDIA_TYPES:
-            return None, "ollama.layout.image_media_type"
-        try:
-            content = self._image_byte_resolver(reference)
-        except OSError:
-            return None, "ollama.layout.image_unavailable"
-        if content is None:
-            return None, "ollama.layout.image_unavailable"
-        if not isinstance(content, bytes):
-            return None, "ollama.layout.image_type"
-        if len(content) != reference.byte_length:
-            return None, "ollama.layout.image_length_mismatch"
-        if SHA256Fingerprinter.fingerprint(content=content) != reference.sha256:
-            return None, "ollama.layout.image_digest_mismatch"
-        return content, None
+def _resource_failure(request: LayoutAnnotationModelRequest) -> str | None:
+    if request.resource.provider_name != OLLAMA_BACKEND_NAME:
+        return "ollama.layout.provider_name_mismatch"
+    if request.resource.runtime_name != OLLAMA_BACKEND_NAME:
+        return "ollama.layout.runtime_name_mismatch"
+    return None
 
-    @staticmethod
-    def _failed(
-        request: LayoutAnnotationModelRequest,
-        request_document: bytes,
-        failure_kind: LayoutAnnotationModelInvocationFailureKind,
-        failure_code: str,
-    ) -> LayoutAnnotationModelInvocationResult:
-        return LayoutAnnotationModelInvocationResult(
-            request=request,
-            status=LayoutAnnotationModelInvocationStatus.FAILED,
-            request_document_bytes=request_document,
-            raw_response_bytes=None,
-            failure_kind=failure_kind,
-            failure_code=failure_code,
-        )
+
+def _resolve_image(
+    resolver: OllamaLayoutAnnotationImageByteResolver,
+    reference: ManagedArtifactReference,
+) -> tuple[bytes | None, str | None]:
+    if reference.media_type not in _IMAGE_MEDIA_TYPES:
+        return None, "ollama.layout.image_media_type"
+    try:
+        content = resolver(reference)
+    except OSError:
+        return None, "ollama.layout.image_unavailable"
+    if content is None:
+        return None, "ollama.layout.image_unavailable"
+    if not isinstance(content, bytes):
+        return None, "ollama.layout.image_type"
+    if len(content) != reference.byte_length:
+        return None, "ollama.layout.image_length_mismatch"
+    if SHA256Fingerprinter.fingerprint(content=content) != reference.sha256:
+        return None, "ollama.layout.image_digest_mismatch"
+    return content, None
+
+
+def _failed(
+    request: LayoutAnnotationModelRequest,
+    request_document: bytes,
+    failure_kind: LayoutAnnotationModelInvocationFailureKind,
+    failure_code: str,
+) -> LayoutAnnotationModelInvocationResult:
+    return LayoutAnnotationModelInvocationResult(
+        request=request,
+        status=LayoutAnnotationModelInvocationStatus.FAILED,
+        request_document_bytes=request_document,
+        raw_response_bytes=None,
+        failure_kind=failure_kind,
+        failure_code=failure_code,
+    )

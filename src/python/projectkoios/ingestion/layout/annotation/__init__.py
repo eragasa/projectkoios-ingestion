@@ -1,1 +1,1 @@
-"""Human-authored layout annotation contracts."""
+"""Layout annotation contracts and provider agents."""
