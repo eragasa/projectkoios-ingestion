@@ -72,11 +72,14 @@ class LayoutModelAnnotationResolutionRequest(
             item.resource != first.resource
             or item.image != first.image
             or item.prompt != first.prompt
-            or item.configuration != first.configuration
+            or item.configuration.temperature != first.configuration.temperature
+            or item.configuration.maximum_response_bytes
+            != first.configuration.maximum_response_bytes
             for item in model_requests[1:]
         ):
             raise ValueError(
-                "replicas must share model, image, prompt, and configuration"
+                "replicas must share model, image, prompt, temperature, and "
+                "response limit"
             )
         object.__setattr__(
             self,

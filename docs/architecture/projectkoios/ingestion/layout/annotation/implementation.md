@@ -92,7 +92,8 @@ response.
 least two agreeing valid candidates. `LayoutModelAnnotationResolutionRequest`
 requires the exact configured replica count, canonical replica ordering,
 distinct invocation identities, and identical case, model resource, prompt,
-and invocation configuration.
+temperature, and response limit. Replica seeds may differ while remaining
+explicitly bound into each invocation request.
 
 `LayoutModelAnnotationResolutionActionizer` is pure. It admits a candidate only
 when:

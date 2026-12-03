@@ -652,6 +652,9 @@ def test__resolution_request_rejects_replica_lineage_mismatches() -> None:
         parsing_result(case, index, response) for index in range(3)
     )
 
+    shared_lineage_message = (
+        "share model, image, prompt, temperature, and response limit"
+    )
     invalid_sets = (
         (
             "ordered by complete replica index",
@@ -662,7 +665,7 @@ def test__resolution_request_rejects_replica_lineage_mismatches() -> None:
             (ordinary[0], ordinary[0], ordinary[2]),
         ),
         (
-            "share model, image, prompt, and configuration",
+            shared_lineage_message,
             (
                 ordinary[0],
                 parsing_result(
@@ -682,7 +685,7 @@ def test__resolution_request_rejects_replica_lineage_mismatches() -> None:
             ),
         ),
         (
-            "share model, image, prompt, and configuration",
+            shared_lineage_message,
             (
                 ordinary[0],
                 parsing_result(case, 1, response, image_byte_length=129),
@@ -690,7 +693,7 @@ def test__resolution_request_rejects_replica_lineage_mismatches() -> None:
             ),
         ),
         (
-            "share model, image, prompt, and configuration",
+            shared_lineage_message,
             (
                 ordinary[0],
                 parsing_result(
@@ -713,6 +716,31 @@ def test__resolution_request_rejects_replica_lineage_mismatches() -> None:
                 policy=LayoutModelAnnotationResolutionPolicy(),
                 parsing_results=parsing_results,
             )
+
+
+def test__resolution_request_allows_distinct_replica_seeds() -> None:
+    _, _, _, case = LayoutReviewFixture().prepared_case()
+    response = model_response(case)
+    parsing_results = tuple(
+        parsing_result(
+            case,
+            index,
+            response,
+            configuration=LayoutAnnotationModelConfiguration(seed=seed),
+        )
+        for index, seed in enumerate((104729, 130363, 155921))
+    )
+
+    request = LayoutModelAnnotationResolutionRequest(
+        case=case,
+        policy=LayoutModelAnnotationResolutionPolicy(),
+        parsing_results=parsing_results,
+    )
+
+    assert tuple(
+        result.request.invocation.request.configuration.seed
+        for result in request.parsing_results
+    ) == (104729, 130363, 155921)
 
 
 def test__resolution_request_rejects_another_case() -> None:
