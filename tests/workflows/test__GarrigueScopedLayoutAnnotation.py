@@ -153,9 +153,7 @@ def response_content(
 ) -> str:
     return json.dumps(
         {
-            "schema_version": 2,
-            "case_id": case.case_id,
-            "scope_id": scope.scope_id,
+            "schema_version": 3,
             "outcome": "no_failure_observed",
             "regions": [],
             "order_edges": [],
@@ -257,6 +255,10 @@ def test__workflow__runs_smoke_then_exactly_three_replicas(
         130363,
         155921,
     ]
+    assert all(
+        json.loads(call["body"])["options"]["num_predict"] == 1_024
+        for call in chat_calls
+    )
     assert result.resolution is not None
     assert (
         result.resolution.status

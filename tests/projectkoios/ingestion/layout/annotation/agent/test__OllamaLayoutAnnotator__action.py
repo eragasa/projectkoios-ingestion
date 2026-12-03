@@ -165,12 +165,9 @@ def _scope(case: LayoutReviewCase) -> LayoutAnnotationModelScope:
 
 
 def _model_response(case: LayoutReviewCase) -> str:
-    scope = _scope(case)
     return json.dumps(
         {
-            "schema_version": 2,
-            "case_id": case.case_id,
-            "scope_id": scope.scope_id,
+            "schema_version": 3,
             "outcome": "no_failure_observed",
             "regions": [],
             "order_edges": [],
@@ -337,7 +334,9 @@ def test__invokes_generic_client_with_exact_prompt_image_and_schema() -> None:
             "images": [base64.b64encode(_IMAGE_BYTES).decode("ascii")],
         }
     ]
-    assert wire_request["format"] == request.prompt.response_schema()
+    assert wire_request["format"] == request.prompt.response_schema(
+        request.scope
+    )
     assert wire_request["options"]["temperature"] == 0.25
     assert wire_request["options"]["seed"] == 17
     parsing = LayoutModelResponseParser().action(

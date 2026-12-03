@@ -18,10 +18,6 @@ from projectkoios.ingestion.layout.annotation.kind import (
     LayoutAnnotationOutcome,
     LayoutFailureKind,
 )
-from projectkoios.ingestion.layout.annotation.limits.definition import (
-    MAX_LAYOUT_ANNOTATIONS_PER_KIND,
-    MAX_LAYOUT_REFERENCES_PER_ANNOTATION,
-)
 from projectkoios.ingestion.layout.annotation.model.candidate import (
     LayoutModelAnnotationCandidate,
 )
@@ -156,8 +152,6 @@ class LayoutModelResponseInterpreter:
             value,
             {
                 "schema_version",
-                "case_id",
-                "scope_id",
                 "outcome",
                 "regions",
                 "order_edges",
@@ -166,28 +160,24 @@ class LayoutModelResponseInterpreter:
         )
         if (
             type(root["schema_version"]) is not int
-            or root["schema_version"] != 2
+            or root["schema_version"] != 3
         ):
             raise LayoutModelResponseSchemaError(
-                "schema_version must equal two"
+                "schema_version must equal three"
             )
         scope = request.invocation.request.scope
         case = request.invocation.request.case
-        if root["case_id"] != case.case_id:
-            raise LayoutModelResponseSchemaError("case_id does not match")
-        if root["scope_id"] != scope.scope_id:
-            raise LayoutModelResponseSchemaError("scope_id does not match")
         outcome = cls.require_enum(root["outcome"], LayoutAnnotationOutcome)
-        region_values = cls.require_array(
-            root["regions"], MAX_LAYOUT_ANNOTATIONS_PER_KIND
-        )
+        region_values = cls.require_array(root["regions"], len(scope.block_ids))
         regions = tuple(cls.parse_region(scope, item) for item in region_values)
         edge_values = cls.require_array(
-            root["order_edges"], MAX_LAYOUT_ANNOTATIONS_PER_KIND
+            root["order_edges"],
+            len(scope.block_ids) * (len(scope.block_ids) - 1),
         )
         order_edges = tuple(cls.parse_edge(scope, item) for item in edge_values)
         failure_values = cls.require_array(
-            root["failures"], MAX_LAYOUT_ANNOTATIONS_PER_KIND
+            root["failures"],
+            len(scope.block_ids) + len(scope.proposal_ids),
         )
         failures = tuple(
             cls.parse_failure(scope, item, regions) for item in failure_values
@@ -222,17 +212,31 @@ class LayoutModelResponseInterpreter:
         return value
 
     @staticmethod
-    def require_strings(value: JsonValue) -> tuple[str, ...]:
-        """Require one bounded array of exact nonempty strings."""
-        if (
-            not isinstance(value, list)
-            or len(value) > MAX_LAYOUT_REFERENCES_PER_ANNOTATION
-            or any(not isinstance(item, str) or not item for item in value)
-        ):
+    def require_indexes(
+        value: JsonValue,
+        *,
+        maximum_exclusive: int,
+        name: str,
+    ) -> tuple[int, ...]:
+        """Require one unique bounded array of scope-local indexes."""
+        if not isinstance(value, list) or len(value) > maximum_exclusive:
             raise LayoutModelResponseSchemaError(
-                "identity array must contain bounded nonempty strings"
+                f"{name} exceeds its scope bound"
             )
-        return tuple(cast(list[str], value))
+        if any(type(index) is not int for index in value):
+            raise LayoutModelResponseSchemaError(
+                f"{name} must contain integers"
+            )
+        indexes = tuple(cast(list[int], value))
+        if len(set(indexes)) != len(indexes):
+            raise LayoutModelResponseSchemaError(
+                f"{name} must contain unique indexes"
+            )
+        if any(index < 0 or index >= maximum_exclusive for index in indexes):
+            raise LayoutModelResponseSchemaError(
+                f"{name} contains an out-of-range index"
+            )
+        return indexes
 
     @staticmethod
     def require_enum(value: JsonValue, kind: type[EnumT]) -> EnumT:
@@ -255,7 +259,7 @@ class LayoutModelResponseInterpreter:
         """Parse and map one crop-local region annotation."""
         item = cls.require_object(
             value,
-            {"kind", "bounding_box_crop_pixels", "block_ids"},
+            {"kind", "bounding_box_crop_pixels", "block_indexes"},
         )
         raw_box = item["bounding_box_crop_pixels"]
         if (
@@ -271,11 +275,14 @@ class LayoutModelResponseInterpreter:
                 "bounding_box_crop_pixels must contain four numbers"
             )
         box = cast(list[int | float], raw_box)
-        block_ids = tuple(sorted(cls.require_strings(item["block_ids"])))
-        if any(block_id not in set(scope.block_ids) for block_id in block_ids):
-            raise LayoutModelResponseSchemaError(
-                "region references a block outside the model scope"
-            )
+        block_indexes = cls.require_indexes(
+            item["block_indexes"],
+            maximum_exclusive=len(scope.block_ids),
+            name="block_indexes",
+        )
+        block_ids = tuple(
+            sorted(scope.block_ids[index] for index in block_indexes)
+        )
         full_page_box = scope.crop_box_to_full_page_box(
             (
                 float(box[0]),
@@ -300,24 +307,28 @@ class LayoutModelResponseInterpreter:
         """Parse one directed reading-order edge."""
         item = cls.require_object(
             value,
-            {"before_block_id", "after_block_id"},
+            {"before_block_index", "after_block_index"},
         )
-        before = item["before_block_id"]
-        after = item["after_block_id"]
-        if not isinstance(before, str) or not isinstance(after, str):
+        before_indexes = cls.require_indexes(
+            [item["before_block_index"]],
+            maximum_exclusive=len(scope.block_ids),
+            name="before_block_index",
+        )
+        after_indexes = cls.require_indexes(
+            [item["after_block_index"]],
+            maximum_exclusive=len(scope.block_ids),
+            name="after_block_index",
+        )
+        before_index = before_indexes[0]
+        after_index = after_indexes[0]
+        if before_index == after_index:
             raise LayoutModelResponseSchemaError(
-                "reading-order endpoints must be strings"
-            )
-        if before not in set(scope.block_ids) or after not in set(
-            scope.block_ids
-        ):
-            raise LayoutModelResponseSchemaError(
-                "reading-order edge leaves the model scope"
+                "reading-order edge endpoints must differ"
             )
         return LayoutReadingOrderAnnotation.create(
             case_id=scope.case_id,
-            before_block_id=before,
-            after_block_id=after,
+            before_block_id=scope.block_ids[before_index],
+            after_block_id=scope.block_ids[after_index],
         )
 
     @classmethod
@@ -330,41 +341,43 @@ class LayoutModelResponseInterpreter:
         """Parse one failure and resolve bounded region indexes."""
         item = cls.require_object(
             value,
-            {"kind", "block_ids", "proposal_ids", "region_indexes"},
+            {
+                "kind",
+                "block_indexes",
+                "proposal_indexes",
+                "region_indexes",
+            },
         )
-        raw_indexes = item["region_indexes"]
-        if (
-            not isinstance(raw_indexes, list)
-            or len(raw_indexes) > MAX_LAYOUT_REFERENCES_PER_ANNOTATION
-            or any(type(index) is not int for index in raw_indexes)
-        ):
-            raise LayoutModelResponseSchemaError(
-                "region_indexes contains an invalid reference"
-            )
-        indexes = cast(list[int], raw_indexes)
-        if any(index < 0 or index >= len(regions) for index in indexes):
-            raise LayoutModelResponseSchemaError(
-                "region_indexes contains an invalid reference"
-            )
-        block_ids = tuple(sorted(cls.require_strings(item["block_ids"])))
-        proposal_ids = tuple(sorted(cls.require_strings(item["proposal_ids"])))
-        if any(block_id not in set(scope.block_ids) for block_id in block_ids):
-            raise LayoutModelResponseSchemaError(
-                "failure references a block outside the model scope"
-            )
-        if any(
-            proposal_id not in set(scope.proposal_ids)
-            for proposal_id in proposal_ids
-        ):
-            raise LayoutModelResponseSchemaError(
-                "failure references a proposal outside the model scope"
-            )
+        block_indexes = cls.require_indexes(
+            item["block_indexes"],
+            maximum_exclusive=len(scope.block_ids),
+            name="block_indexes",
+        )
+        proposal_indexes = cls.require_indexes(
+            item["proposal_indexes"],
+            maximum_exclusive=len(scope.proposal_ids),
+            name="proposal_indexes",
+        )
+        region_indexes = cls.require_indexes(
+            item["region_indexes"],
+            maximum_exclusive=len(regions),
+            name="region_indexes",
+        )
+        block_ids = tuple(
+            sorted(scope.block_ids[index] for index in block_indexes)
+        )
+        proposal_ids = tuple(
+            sorted(scope.proposal_ids[index] for index in proposal_indexes)
+        )
         return LayoutFailureAnnotation.create(
             case_id=scope.case_id,
             kind=cls.require_enum(item["kind"], LayoutFailureKind),
             block_ids=block_ids,
             proposal_ids=proposal_ids,
             region_annotation_ids=tuple(
-                sorted(regions[index].region_annotation_id for index in indexes)
+                sorted(
+                    regions[index].region_annotation_id
+                    for index in region_indexes
+                )
             ),
         )

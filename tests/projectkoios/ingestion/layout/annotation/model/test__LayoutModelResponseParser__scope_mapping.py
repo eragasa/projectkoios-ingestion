@@ -92,15 +92,13 @@ def test__LayoutModelResponseParser__maps_crop_geometry_to_parent_page() -> (
     )
     response = CanonicalJsonSerializer.serialize_bytes(
         {
-            "schema_version": 2,
-            "case_id": case.case_id,
-            "scope_id": scope.scope_id,
+            "schema_version": 3,
             "outcome": "correction_proposed",
             "regions": [
                 {
                     "kind": "text",
                     "bounding_box_crop_pixels": [10.0, 10.0, 70.0, 30.0],
-                    "block_ids": [block_id],
+                    "block_indexes": [0],
                 }
             ],
             "order_edges": [],

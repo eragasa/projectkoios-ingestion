@@ -36,7 +36,7 @@ class LayoutAnnotationModelRequest(
     """Request one model annotation over one exact crop-scoped case view."""
 
     CONTRACT_NAME: ClassVar[str] = "layout-annotation-model-request"
-    CONTRACT_VERSION: ClassVar[str] = "2.0"
+    CONTRACT_VERSION: ClassVar[str] = "3.0"
 
     case: LayoutReviewCase
     scope: LayoutAnnotationModelScope

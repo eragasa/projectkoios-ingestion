@@ -9,6 +9,9 @@ from projectkoios.ingestion.artifact.managed.media.type import (
 from projectkoios.ingestion.artifact.managed.reference import (
     ManagedArtifactReference,
 )
+from projectkoios.ingestion.layout.annotation.model.prompt import (
+    LayoutAnnotationModelPrompt,
+)
 from projectkoios.ingestion.layout.annotation.model.scope import (
     LayoutAnnotationModelScope,
 )
@@ -61,6 +64,22 @@ def test__LayoutAnnotationModelScope__round_trips_exact_json() -> None:
     assert restored.to_dict() == scope.to_dict()
     assert restored.to_json() == wire
     assert restored.scope_id == scope.scope_id
+
+
+def test__LayoutAnnotationModelScope__bounds_indexed_response_schema() -> None:
+    scope = model_scope()
+    schema = LayoutAnnotationModelPrompt.response_schema(scope)
+    properties = schema["properties"]
+    assert isinstance(properties, dict)
+
+    assert properties["regions"]["maxItems"] == 1
+    assert properties["order_edges"]["maxItems"] == 0
+    assert properties["failures"]["maxItems"] == 2
+    region_properties = properties["regions"]["items"]["properties"]
+    assert region_properties["block_indexes"]["maxItems"] == 1
+    failure_properties = properties["failures"]["items"]["properties"]
+    assert failure_properties["proposal_indexes"]["maxItems"] == 1
+    assert failure_properties["region_indexes"]["maxItems"] == 1
 
 
 def test__LayoutAnnotationModelScope__maps_crop_and_full_page_boxes() -> None:

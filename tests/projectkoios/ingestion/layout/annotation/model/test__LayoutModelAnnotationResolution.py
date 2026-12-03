@@ -138,15 +138,65 @@ def model_response(
     failures: list[object] | None = None,
 ) -> str:
     scope = model_scope(case)
+    block_indexes = {
+        block_id: index for index, block_id in enumerate(scope.block_ids)
+    }
+    proposal_indexes = {
+        proposal_id: index
+        for index, proposal_id in enumerate(scope.proposal_ids)
+    }
+
+    def indexed_region(value: object) -> object:
+        if not isinstance(value, dict) or "block_ids" not in value:
+            return value
+        item = dict(value)
+        identities = item.pop("block_ids")
+        if isinstance(identities, list):
+            item["block_indexes"] = [
+                block_indexes.get(identity, len(scope.block_ids))
+                for identity in identities
+            ]
+        return item
+
+    def indexed_edge(value: object) -> object:
+        if not isinstance(value, dict) or "before_block_id" not in value:
+            return value
+        item = dict(value)
+        before = item.pop("before_block_id")
+        after = item.pop("after_block_id")
+        item["before_block_index"] = block_indexes.get(
+            before, len(scope.block_ids)
+        )
+        item["after_block_index"] = block_indexes.get(
+            after, len(scope.block_ids)
+        )
+        return item
+
+    def indexed_failure(value: object) -> object:
+        if not isinstance(value, dict) or "block_ids" not in value:
+            return value
+        item = dict(value)
+        block_id_values = item.pop("block_ids")
+        proposal_id_values = item.pop("proposal_ids")
+        if isinstance(block_id_values, list):
+            item["block_indexes"] = [
+                block_indexes.get(identity, len(scope.block_ids))
+                for identity in block_id_values
+            ]
+        if isinstance(proposal_id_values, list):
+            item["proposal_indexes"] = [
+                proposal_indexes.get(identity, len(scope.proposal_ids))
+                for identity in proposal_id_values
+            ]
+        return item
+
     return CanonicalJsonSerializer.serialize_text(
         {
-            "schema_version": 2,
-            "case_id": case.case_id,
-            "scope_id": scope.scope_id,
+            "schema_version": 3,
             "outcome": outcome,
-            "regions": regions or [],
-            "order_edges": order_edges or [],
-            "failures": failures or [],
+            "regions": [indexed_region(item) for item in regions or []],
+            "order_edges": [indexed_edge(item) for item in order_edges or []],
+            "failures": [indexed_failure(item) for item in failures or []],
         }
     )
 
@@ -237,8 +287,10 @@ def test__prompt_and_invocation_retain_exact_lineage() -> None:
     result = parsing_result(case, 0, model_response(case))
 
     assert prompt == LayoutAnnotationModelPrompt.create(case=case, scope=scope)
-    assert case.case_id in prompt.text
-    assert case.request.render.image_sha256 in prompt.text
+    assert case.case_id not in prompt.text
+    assert case.request.render.image_sha256 not in prompt.text
+    assert scope.block_ids[0] not in prompt.text
+    assert '"index":0' in prompt.text
     assert result.status is LayoutModelResponseParsingStatus.PARSED
     assert result.request.invocation.raw_response_bytes == model_response(
         case
@@ -283,20 +335,14 @@ def test__parser_rejects_malformed_utf8() -> None:
 
 def test__parser_rejects_duplicate_fields_and_unknown_fields() -> None:
     _, _, _, case = LayoutReviewFixture().prepared_case()
-    scope = model_scope(case)
     duplicate = (
-        '{"schema_version":2,"schema_version":2,"case_id":"'
-        + case.case_id
-        + '","scope_id":"'
-        + scope.scope_id
-        + '","outcome":"no_failure_observed","regions":[],'
+        '{"schema_version":3,"schema_version":3,'
+        '"outcome":"no_failure_observed","regions":[],'
         '"order_edges":[],"failures":[]}'
     )
     unknown = CanonicalJsonSerializer.serialize_text(
         {
-            "schema_version": 2,
-            "case_id": case.case_id,
-            "scope_id": scope.scope_id,
+            "schema_version": 3,
             "outcome": "no_failure_observed",
             "regions": [],
             "order_edges": [],
@@ -328,6 +374,31 @@ def test__parser_rejects_unknown_evidence_references() -> None:
                 "block_ids": ["unknown-block"],
             }
         ],
+    )
+
+    result = parsing_result(case, 0, response)
+
+    assert result.status is LayoutModelResponseParsingStatus.REJECTED
+    assert result.limitation is not None
+    assert result.limitation.code.value == "invalid_schema"
+
+
+def test__parser_rejects_duplicate_scope_indexes() -> None:
+    _, _, _, case = LayoutReviewFixture().prepared_case()
+    response = CanonicalJsonSerializer.serialize_text(
+        {
+            "schema_version": 3,
+            "outcome": "correction_proposed",
+            "regions": [
+                {
+                    "kind": "text",
+                    "bounding_box_crop_pixels": [1.0, 1.0, 10.0, 10.0],
+                    "block_indexes": [0, 0],
+                }
+            ],
+            "order_edges": [],
+            "failures": [],
+        }
     )
 
     result = parsing_result(case, 0, response)
@@ -375,7 +446,7 @@ def test__parser_classifies_adversarial_failures_exactly() -> None:
                 '"regions":[]',
                 '"regions":[{"kind":"text",'
                 '"bounding_box_crop_pixels":[0,0,NaN,1],'
-                f'"block_ids":["{first_block_id}"]}}]',
+                '"block_indexes":[0]}]',
             ),
             LayoutModelAnnotationLimitationCode.MALFORMED_JSON,
         ),
@@ -386,11 +457,7 @@ def test__parser_classifies_adversarial_failures_exactly() -> None:
         ),
         (
             "excessive string",
-            model_response(
-                case,
-                outcome="correction_proposed",
-                regions=[{**valid_region, "block_ids": ["x" * 64_001]}],
-            ),
+            model_response(case, outcome="x" * 64_001),
             LayoutModelAnnotationLimitationCode.MALFORMED_JSON,
         ),
         (
@@ -542,12 +609,9 @@ def test__parser_classifies_failed_invocation_exactly() -> None:
 
 def test__parsing_result_rejects_incorrect_limitation_classifications() -> None:
     _, _, _, case = LayoutReviewFixture().prepared_case()
-    scope = model_scope(case)
     unknown = CanonicalJsonSerializer.serialize_text(
         {
-            "schema_version": 2,
-            "case_id": case.case_id,
-            "scope_id": scope.scope_id,
+            "schema_version": 3,
             "outcome": "no_failure_observed",
             "regions": [],
             "order_edges": [],

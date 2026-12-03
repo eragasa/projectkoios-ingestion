@@ -37,8 +37,10 @@ scope validates against the complete parent case before prompting or invocation.
 
 The prompt retains exact UTF-8 text, byte length, template digest, rendered
 prompt digest, response-schema digest, case identity, and scope identity. Its
-manifest contains only scoped block/proposal evidence and crop-local geometry,
-plus the deterministic mapping back to the full page.
+model-visible manifest contains only bounded scope-local integer aliases,
+scoped block/proposal evidence, and crop-local geometry. Native identities and
+the deterministic mapping back to the full page remain in immutable
+scope/request evidence and are never repeated by the model.
 
 `LayoutAnnotationModelResource` records provider, model name/version and digest,
 and runtime name/version. These are domain values rather than vendor SDK types.
@@ -97,19 +99,19 @@ output fail closed.
 
 The model response has an exact field set:
 
-- schema version and exact case and scope identities;
-- one closed annotation outcome;
-- corrected regions with kinds, crop-local pixel boxes, and scoped native block
-  identities;
-- directed reading-order edges; and
-- failure annotations with explicit block, proposal, and corrected-region
-  references.
+- schema version and one closed annotation outcome;
+- corrected regions with kinds, crop-local pixel boxes, and unique block
+  indexes;
+- directed reading-order edges using block indexes; and
+- failure annotations using unique block, proposal, and corrected-region
+  indexes.
 
-Unknown fields and vocabulary are rejected. Region indexes are resolved only
-within the same response. Block, proposal, and reading-order references cannot
-leave the scope. Crop-local region boxes are bounds-checked and translated into
-full-page pixels before existing annotation validation checks case identity,
-render bounds, duplicate use, reading-order acyclicity, and outcome consistency.
+Every array carries a scope-derived `maxItems` bound. Unknown, duplicate,
+negative, or out-of-range indexes are rejected. Region indexes are resolved only
+within the same response. The parser maps block and proposal aliases back to
+native identities and crop-local boxes into full-page pixels before existing
+annotation validation checks case identity, render bounds, duplicate use,
+reading-order acyclicity, and outcome consistency.
 
 A valid parse yields `LayoutModelAnnotationCandidate`. Unordered reference
 arrays and annotation collections are normalized for candidate identity, while

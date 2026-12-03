@@ -191,7 +191,7 @@ class OllamaLayoutAnnotator(LayoutAnnotationModelActionizer):
                     images=(base64.b64encode(image_bytes).decode("ascii"),),
                 ),
             ),
-            response_format=request.prompt.response_schema(),
+            response_format=request.prompt.response_schema(request.scope),
         )
         provider_result = OllamaInferenceClient(
             configuration=configuration,

@@ -49,10 +49,13 @@ run remains immutable negative evidence; it must not be retried by merely
 raising the timeout.
 
 The follow-up tranche introduces `LayoutAnnotationModelScope`, deterministic
-overlap-connected slicing, crop-local prompts and responses, and deterministic
-mapping of parsed crop geometry into parent full-page coordinates. It performs
-one pinned smoke call on the smallest bounded ambiguous scope. Exactly three
-replicas run only when the smoke invocation completes and parses. It stops
+overlap-connected slicing, and deterministic mapping of parsed crop geometry
+into parent full-page coordinates. Prompt/schema v3 uses bounded scope-local
+integer aliases so the model never repeats native block/proposal identities.
+Every response and reference array has a scope-derived bound, and parsing maps
+validated unique indexes back to native evidence. It performs one pinned smoke
+call on the smallest bounded ambiguous scope with at most 1,024 output tokens.
+Exactly three replicas run only when the smoke invocation completes and parses. It stops
 before additional scopes, human review, weak-label admission, training, UI/API
 work, or deterministic-layout mutation.
 

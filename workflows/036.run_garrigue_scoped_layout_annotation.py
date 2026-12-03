@@ -279,7 +279,7 @@ def execute_scope_inference(
         image_byte_resolver=lambda reference: selected.image_bytes,
         transport=transport,
         context_tokens=16_384,
-        output_tokens=4_096,
+        output_tokens=1_024,
         read_timeout_seconds=300.0,
     )
     smoke_request = model_request(
@@ -362,6 +362,8 @@ def execute_scope_inference(
         "full_page_crop_box_pixels": list(scope.full_page_crop_box_pixels),
         "prompt_id": prompt.prompt_id,
         "prompt_utf8_byte_length": prompt.utf8_byte_length,
+        "output_token_budget": 1_024,
+        "read_timeout_seconds": 300.0,
         "resource_id": resource.resource_id,
         "smoke_seed": SMOKE_SEED,
         "smoke_invocation_id": smoke_invocation.invocation_id,
