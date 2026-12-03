@@ -21,9 +21,7 @@ from projectkoios.ingestion.integrations.layout_parser.detection import (
 from projectkoios.ingestion.integrations.layout_parser.request import (
     LayoutParserProposalRequest,
 )
-from projectkoios.ingestion.integrations.ollama.layout.annotation import (
-    OllamaLayoutAnnotator,
-)
+from projectkoios.ingestion.layout.annotate import OllamaLayoutAnnotator
 from projectkoios.ingestion.layout.annotation.model.configuration import (
     LayoutAnnotationModelConfiguration,
 )

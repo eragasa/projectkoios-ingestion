@@ -1,6 +1,6 @@
-"""Ollama-backed layout integrations."""
+"""Concrete layout-annotation agents."""
 
-from .annotation import (
+from .agent_ollama import (
     OllamaLayoutAnnotationImageByteResolver,
     OllamaLayoutAnnotator,
 )
