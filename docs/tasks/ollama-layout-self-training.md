@@ -1,37 +1,66 @@
-# Ollama-assisted layout annotation and self-training
+# Ingestion-owned layout annotation and self-training
 
-## Owner
+## Ownership
 
-Project Koios Ingestion owns Ollama-assisted layout weak labels, later training,
-and deterministic layout-algorithm updates.
+Project Koios Ingestion owns the complete layout-annotation capability:
+
+- deterministic case construction from `LayoutReviewCase`;
+- model invocation, strict parsing, candidate evidence, and replicated
+  resolution;
+- explicit human annotation through `LayoutAnnotationCollection` and optional
+  `LayoutHumanFinalReviewEvidence`;
+- geometry and reading-order correction;
+- annotation API and UI behavior;
+- automated-unreviewed weak-label admission, training, and evaluation; and
+- validated application of learned improvements to deterministic layout
+  algorithms.
+
+References supplies source identity and rights evidence. Existing References
+annotation UI, artifacts, and executions are prototype or diagnostic evidence,
+not a second production workflow or ownership boundary. Migration must not
+create a dual workflow or compatibility facade.
 
 ## First tranche
 
-Implement one concrete Ollama layout-annotation actionizer that:
+The bounded first tranche delivers one concrete Ollama implementation of the
+existing `LayoutAnnotationModelActionizer` port. It:
 
-- implements the existing `LayoutAnnotationModelActionizer` port;
-- consumes the existing `LayoutAnnotationModelRequest` prompt, response schema,
-  resource identity, invocation configuration, and image reference;
-- resolves exact image bytes through an injected resolver;
+- consumes `LayoutAnnotationModelRequest`, its prompt and response schema,
+  resource identity, invocation configuration, and managed image reference;
+- resolves and verifies exact image bytes through an injected resolver;
 - delegates provider execution to the generic `OllamaInferenceClient` through
   an injected fakeable transport;
 - maps exact provider and input failures into
   `LayoutAnnotationModelInvocationResult`; and
 - is covered by deterministic fake-transport tests.
 
-Do not reuse the transcription-only `OllamaMultimodalRegionProcessor`. Do not
-call a real Ollama instance, construct the Garrigue case, admit
-`automated_unreviewed` resolution, run replicas, or train a model in this
-tranche.
+This tranche does not reuse the transcription-only
+`OllamaMultimodalRegionProcessor`, call a real Ollama instance, construct the
+Garrigue case, run replicas, admit `automated_unreviewed` resolution, expose an
+annotation service/UI, or train a model.
+
+## Later phases
+
+1. Construct and replay the Garrigue `LayoutReviewCase` using exact
+   Ingestion-owned image and source evidence.
+2. Run bounded model replicas, parse them into
+   `LayoutModelAnnotationCandidate`, and resolve agreement with
+   `LayoutModelAnnotationResolutionActionizer`.
+3. Exercise geometry and reading-order corrections, explicit
+   `LayoutAnnotationCollection`, and optional `LayoutHumanFinalReviewEvidence`.
+4. Build an Ingestion-owned annotation API and UI over these existing domain
+   contracts, without delegating workflow authority to References.
+5. Validate behavioral and evidence parity against the References prototype
+   artifacts while treating those artifacts as diagnostic inputs only.
+6. Admit policy-qualified automated-unreviewed resolutions as weak labels,
+   bootstrap training, evaluate reproducibly, and apply validated changes to
+   deterministic layout algorithms.
+7. Retire the References annotation implementation after parity and migration
+   gates pass; do not retain a compatibility facade or parallel workflow.
 
 ## Validation and delivery
 
-Run focused tests plus repository lint/type checks appropriate to changed
-files. Commit and push the validated task and adapter, retaining the exact
-Bootstrap task-context pointer, commit, tree, and test results.
-
-## Later tranches
-
-Construct the Garrigue review case, run bounded replicas, parse and resolve the
-model outputs, admit automated-unreviewed weak labels, bootstrap training, and
-feed validated deterministic algorithm updates back into Ingestion.
+Each phase must retain exact task context, immutable evidence identities,
+focused and repository-wide validation results, commit and tree identities, and
+explicit authority limitations. Annotation evidence does not itself authorize
+publication or downstream projection.
