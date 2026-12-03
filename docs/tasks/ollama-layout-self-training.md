@@ -55,8 +55,10 @@ integer aliases so the model never repeats native block/proposal identities.
 Every response and reference array has a scope-derived bound, and parsing maps
 validated unique indexes back to native evidence. It performs one pinned smoke
 call on the smallest bounded ambiguous scope. The first indexed call exhausted
-a 1,024-token budget; the next bounded call uses 2,048 output tokens while
-retaining the same 300-second ceiling.
+a 1,024-token budget. The pinned 2,048-token smoke retained the same 300-second
+ceiling and timed out after 300.046902667 seconds before Ollama returned a JSON
+response, so no response bytes, candidate, replicas, or resolution were
+produced; no provider `done_reason` was available.
 Exactly three replicas run only when the smoke invocation completes and parses. It stops
 before additional scopes, human review, weak-label admission, training, UI/API
 work, or deterministic-layout mutation.
