@@ -282,7 +282,9 @@ class FakeTransport(OllamaTransport):
                     "content": _model_response(self.case),
                 },
                 "done": True,
-                "done_reason": "stop",
+                "done_reason": (
+                    "length" if self.mode == "output_limit" else "stop"
+                ),
             }
         )
 
@@ -399,6 +401,11 @@ def test__rejects_unavailable_or_substituted_image_bytes_before_transport(
             "ollama.chat.response_limit",
         ),
         (
+            "output_limit",
+            LayoutAnnotationModelInvocationFailureKind.RESPONSE_LIMIT,
+            "ollama.chat.output_limit",
+        ),
+        (
             "malformed",
             LayoutAnnotationModelInvocationFailureKind.PROVIDER_PROTOCOL,
             "ollama.chat.response.invalid_json",
@@ -424,6 +431,28 @@ def test__maps_exact_provider_failures_into_domain_invocation_result(
     assert result.raw_response_bytes is None
     assert result.failure_kind is failure_kind
     assert result.failure_code == failure_code
+
+
+def test__retains_output_limit_response_identities_without_parsing() -> None:
+    case = _case()
+    result = _annotator(
+        case, transport=FakeTransport(case, mode="output_limit")
+    )[0].action(request=_request(case))
+    content = _model_response(case).encode()
+
+    assert result.status is LayoutAnnotationModelInvocationStatus.FAILED
+    assert result.raw_response_bytes is None
+    assert result.failure_code == "ollama.chat.output_limit"
+    assert result.provider_response_sha256 is not None
+    assert result.provider_response_byte_length is not None
+    assert (
+        result.assistant_response_sha256 == hashlib.sha256(content).hexdigest()
+    )
+    assert result.assistant_response_byte_length == len(content)
+    parsing = LayoutModelResponseParser().action(
+        request=LayoutModelResponseParsingRequest(invocation=result)
+    )
+    assert parsing.status is LayoutModelResponseParsingStatus.REJECTED
 
 
 def test__maps_generic_request_limit_without_calling_chat() -> None:

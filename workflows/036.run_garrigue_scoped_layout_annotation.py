@@ -279,7 +279,7 @@ def execute_scope_inference(
         image_byte_resolver=lambda reference: selected.image_bytes,
         transport=transport,
         context_tokens=16_384,
-        output_tokens=1_024,
+        output_tokens=2_048,
         read_timeout_seconds=300.0,
     )
     smoke_request = model_request(
@@ -362,7 +362,7 @@ def execute_scope_inference(
         "full_page_crop_box_pixels": list(scope.full_page_crop_box_pixels),
         "prompt_id": prompt.prompt_id,
         "prompt_utf8_byte_length": prompt.utf8_byte_length,
-        "output_token_budget": 1_024,
+        "output_token_budget": 2_048,
         "read_timeout_seconds": 300.0,
         "resource_id": resource.resource_id,
         "smoke_seed": SMOKE_SEED,
@@ -374,6 +374,18 @@ def execute_scope_inference(
             else None
         ),
         "smoke_failure_code": smoke_invocation.failure_code,
+        "smoke_provider_response_sha256": (
+            smoke_invocation.provider_response_sha256
+        ),
+        "smoke_provider_response_byte_length": (
+            smoke_invocation.provider_response_byte_length
+        ),
+        "smoke_assistant_response_sha256": (
+            smoke_invocation.assistant_response_sha256
+        ),
+        "smoke_assistant_response_byte_length": (
+            smoke_invocation.assistant_response_byte_length
+        ),
         "smoke_parsing_result_id": smoke_parsing.result_id,
         "smoke_parsing_status": smoke_parsing.status.value,
         "smoke_candidate_id": (
@@ -387,6 +399,12 @@ def execute_scope_inference(
         ],
         "replica_parsing_result_ids": [
             item.result_id for item in replica_parsing
+        ],
+        "replica_provider_response_byte_lengths": [
+            item.provider_response_byte_length for item in replica_invocations
+        ],
+        "replica_assistant_response_byte_lengths": [
+            item.assistant_response_byte_length for item in replica_invocations
         ],
         "replica_candidate_ids": [
             item.candidate.candidate_id if item.candidate is not None else None

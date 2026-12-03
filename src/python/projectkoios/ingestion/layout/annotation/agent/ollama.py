@@ -23,6 +23,7 @@ from projectkoios.ingestion.layout.annotation.model.request import (
     LayoutAnnotationModelRequest,
 )
 from projectkoios.ingestion.sha256.fingerprinter import SHA256Fingerprinter
+from projectkoios.ingestion.sha256.hash import SHA256Hash
 from projectkoios.llm.inference.ollama import (
     OLLAMA_BACKEND_NAME,
     OllamaChatMessage,
@@ -33,6 +34,7 @@ from projectkoios.llm.inference.ollama import (
     OllamaInferenceLimits,
     OllamaInferenceRequest,
     OllamaInferenceStatus,
+    OllamaRawResponseIdentity,
     OllamaTransport,
     normalize_ollama_endpoint,
 )
@@ -198,10 +200,14 @@ class OllamaLayoutAnnotator(LayoutAnnotationModelActionizer):
             transport=self._transport,
         ).infer(provider_request)
         if provider_result.status is OllamaInferenceStatus.COMPLETE:
-            if provider_result.assistant_content is None:
+            if (
+                provider_result.assistant_content is None
+                or provider_result.raw_response is None
+            ):
                 raise RuntimeError(
-                    "complete Ollama inference omitted assistant content"
+                    "complete Ollama inference omitted response evidence"
                 )
+            identity = provider_result.raw_response
             return LayoutAnnotationModelInvocationResult(
                 request=request,
                 status=LayoutAnnotationModelInvocationStatus.COMPLETE,
@@ -211,6 +217,16 @@ class OllamaLayoutAnnotator(LayoutAnnotationModelActionizer):
                 ),
                 failure_kind=None,
                 failure_code=None,
+                provider_response_sha256=SHA256Hash(identity.http_body_sha256),
+                provider_response_byte_length=identity.http_body_byte_length,
+                assistant_response_sha256=(
+                    SHA256Hash(identity.assistant_content_sha256)
+                    if identity.assistant_content_sha256 is not None
+                    else None
+                ),
+                assistant_response_byte_length=(
+                    identity.assistant_content_utf8_byte_length
+                ),
             )
         if provider_result.failure is None:
             raise RuntimeError("failed Ollama inference omitted its failure")
@@ -219,6 +235,7 @@ class OllamaLayoutAnnotator(LayoutAnnotationModelActionizer):
             request_document,
             _PROVIDER_FAILURE_KINDS[provider_result.failure.kind],
             provider_result.failure.code,
+            provider_result.raw_response,
         )
 
 
@@ -256,6 +273,7 @@ def _failed(
     request_document: bytes,
     failure_kind: LayoutAnnotationModelInvocationFailureKind,
     failure_code: str,
+    response_identity: OllamaRawResponseIdentity | None = None,
 ) -> LayoutAnnotationModelInvocationResult:
     return LayoutAnnotationModelInvocationResult(
         request=request,
@@ -264,4 +282,25 @@ def _failed(
         raw_response_bytes=None,
         failure_kind=failure_kind,
         failure_code=failure_code,
+        provider_response_sha256=(
+            SHA256Hash(response_identity.http_body_sha256)
+            if response_identity is not None
+            else None
+        ),
+        provider_response_byte_length=(
+            response_identity.http_body_byte_length
+            if response_identity is not None
+            else None
+        ),
+        assistant_response_sha256=(
+            SHA256Hash(response_identity.assistant_content_sha256)
+            if response_identity is not None
+            and response_identity.assistant_content_sha256 is not None
+            else None
+        ),
+        assistant_response_byte_length=(
+            response_identity.assistant_content_utf8_byte_length
+            if response_identity is not None
+            else None
+        ),
     )

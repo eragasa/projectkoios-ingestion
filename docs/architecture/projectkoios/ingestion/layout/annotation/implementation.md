@@ -48,8 +48,11 @@ and runtime name/version. These are domain values rather than vendor SDK types.
 `LayoutAnnotationModelActionizer` is the runtime-neutral invocation port.
 Concrete provider integrations must return
 `LayoutAnnotationModelInvocationResult`, which retains the exact canonical
-non-media request document, exact raw response bytes when present, their digests
-and lengths, the bound semantic request, and a provider-neutral outcome. The
+non-media request document, exact raw response bytes when present, provider and
+assistant response identities even for bounded failures, the bound semantic
+request, and a provider-neutral outcome. The generic Ollama boundary maps a
+`length` done reason to `OUTPUT_LIMIT`; the layout adapter maps that to
+`RESPONSE_LIMIT` and never parses or admits truncated content. The
 request document is reconstructed and compared byte-for-byte. It includes the
 exact prompt, schema lineage, model/runtime resource, managed image reference,
 sampling values, replica, and render/image identity. The port owns one invocation only. It does not infer

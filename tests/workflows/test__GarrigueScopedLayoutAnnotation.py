@@ -256,7 +256,7 @@ def test__workflow__runs_smoke_then_exactly_three_replicas(
         155921,
     ]
     assert all(
-        json.loads(call["body"])["options"]["num_predict"] == 1_024
+        json.loads(call["body"])["options"]["num_predict"] == 2_048
         for call in chat_calls
     )
     assert result.resolution is not None

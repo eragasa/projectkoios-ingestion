@@ -152,6 +152,21 @@ class OllamaInferenceClient:
             response,
             assistant_content=assistant_content,
         )
+        if value["done_reason"] == "length":
+            return self._failed(
+                request,
+                metadata,
+                OllamaInferenceFailure(
+                    kind=OllamaInferenceFailureKind.OUTPUT_LIMIT,
+                    code="ollama.chat.output_limit",
+                    message=(
+                        "Ollama exhausted the configured output token budget"
+                    ),
+                    retryable=False,
+                ),
+                verification=verification,
+                raw_response=raw_response,
+            )
         return OllamaInferenceResult(
             request_id=request.request_id,
             status=OllamaInferenceStatus.COMPLETE,
@@ -424,7 +439,7 @@ class OllamaInferenceClient:
                 "ollama.chat.not_done",
                 "ollama.chat response is not a completed response",
             )
-        if value["done_reason"] != "stop":
+        if value["done_reason"] not in ("stop", "length"):
             raise OllamaJsonError(
                 "ollama.chat.done_reason",
                 "ollama.chat response has an unsupported done reason",

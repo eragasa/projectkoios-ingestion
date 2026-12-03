@@ -37,6 +37,8 @@ def _json(value: object) -> OllamaHttpResponse:
 @dataclass
 class RecordingTransport(OllamaTransport):
     postflight_digest: str = _DIGEST
+    done_reason: str = "stop"
+    assistant_content: str = '{"answer":"ok"}'
     calls: list[dict[str, object]] = field(default_factory=list)
 
     def request(
@@ -94,10 +96,10 @@ class RecordingTransport(OllamaTransport):
                 "created_at": "2026-01-01T00:00:00Z",
                 "message": {
                     "role": "assistant",
-                    "content": '{"answer":"ok"}',
+                    "content": self.assistant_content,
                 },
                 "done": True,
-                "done_reason": "stop",
+                "done_reason": self.done_reason,
             }
         )
 
@@ -168,6 +170,31 @@ def test__client_injection_and_preflight_postflight_verification() -> None:
         result.raw_response.assistant_content_sha256
         == hashlib.sha256(b'{"answer":"ok"}').hexdigest()
     )
+
+
+def test__length_done_reason_maps_output_limit_and_retains_identities() -> None:
+    content = '{"partial":"bounded"}'
+    result = OllamaInferenceClient(
+        configuration=_configuration(),
+        transport=RecordingTransport(
+            done_reason="length", assistant_content=content
+        ),
+    ).infer(_request())
+
+    assert result.status is OllamaInferenceStatus.FAILED
+    assert result.assistant_content is None
+    assert result.failure is not None
+    assert result.failure.kind is OllamaInferenceFailureKind.OUTPUT_LIMIT
+    assert result.failure.code == "ollama.chat.output_limit"
+    assert result.raw_response is not None
+    assert (
+        result.raw_response.assistant_content_sha256
+        == hashlib.sha256(content.encode()).hexdigest()
+    )
+    assert result.raw_response.assistant_content_utf8_byte_length == len(
+        content.encode()
+    )
+    assert result.raw_response.http_body_byte_length > len(content)
 
 
 def test__postflight_digest_change_discards_assistant_content() -> None:

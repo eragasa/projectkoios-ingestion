@@ -48,7 +48,7 @@ class LayoutAnnotationModelInvocationResult(
     """Retain an exact request document and exact raw response bytes."""
 
     CONTRACT_NAME: ClassVar[str] = "layout-annotation-model-invocation"
-    CONTRACT_VERSION: ClassVar[str] = "1.0"
+    CONTRACT_VERSION: ClassVar[str] = "2.0"
 
     request: LayoutAnnotationModelRequest
     status: LayoutAnnotationModelInvocationStatus
@@ -56,6 +56,10 @@ class LayoutAnnotationModelInvocationResult(
     raw_response_bytes: bytes | None
     failure_kind: LayoutAnnotationModelInvocationFailureKind | None
     failure_code: str | None
+    provider_response_sha256: SHA256Hash | None = None
+    provider_response_byte_length: int | None = None
+    assistant_response_sha256: SHA256Hash | None = None
+    assistant_response_byte_length: int | None = None
     request_document_sha256: SHA256Hash = field(init=False)
     raw_response_sha256: SHA256Hash | None = field(init=False)
     invocation_id: str = field(init=False)
@@ -92,6 +96,47 @@ class LayoutAnnotationModelInvocationResult(
             response_sha256 = SHA256Hash(
                 SHA256Fingerprinter.fingerprint(content=self.raw_response_bytes)
             )
+        provider_identity = (
+            self.provider_response_sha256,
+            self.provider_response_byte_length,
+        )
+        assistant_identity = (
+            self.assistant_response_sha256,
+            self.assistant_response_byte_length,
+        )
+        if (provider_identity[0] is None) != (provider_identity[1] is None):
+            raise ValueError("provider response identity must be all-or-none")
+        if (assistant_identity[0] is None) != (assistant_identity[1] is None):
+            raise ValueError("assistant response identity must be all-or-none")
+        for name, identity in (
+            ("provider", provider_identity),
+            ("assistant", assistant_identity),
+        ):
+            if identity[0] is not None:
+                SHA256Hash(identity[0])
+                if (
+                    isinstance(identity[1], bool)
+                    or not isinstance(identity[1], int)
+                    or identity[1] < 0
+                ):
+                    raise ValueError(f"{name} response length is invalid")
+        if assistant_identity[0] is not None and provider_identity[0] is None:
+            raise ValueError(
+                "assistant response identity requires provider "
+                "response identity"
+            )
+        if (
+            self.raw_response_bytes is not None
+            and assistant_identity[0] is not None
+        ):
+            if (
+                response_sha256 != assistant_identity[0]
+                or len(self.raw_response_bytes) != assistant_identity[1]
+            ):
+                raise ValueError(
+                    "assistant response identity differs from raw "
+                    "response bytes"
+                )
         if self.status is LayoutAnnotationModelInvocationStatus.COMPLETE:
             if self.raw_response_bytes is None:
                 raise ValueError("complete invocation requires a raw response")
@@ -122,6 +167,10 @@ class LayoutAnnotationModelInvocationResult(
                 self.raw_response_byte_length,
                 self.failure_kind,
                 self.failure_code,
+                self.provider_response_sha256,
+                self.provider_response_byte_length,
+                self.assistant_response_sha256,
+                self.assistant_response_byte_length,
             ),
         )
 

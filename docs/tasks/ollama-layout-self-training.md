@@ -54,7 +54,9 @@ into parent full-page coordinates. Prompt/schema v3 uses bounded scope-local
 integer aliases so the model never repeats native block/proposal identities.
 Every response and reference array has a scope-derived bound, and parsing maps
 validated unique indexes back to native evidence. It performs one pinned smoke
-call on the smallest bounded ambiguous scope with at most 1,024 output tokens.
+call on the smallest bounded ambiguous scope. The first indexed call exhausted
+a 1,024-token budget; the next bounded call uses 2,048 output tokens while
+retaining the same 300-second ceiling.
 Exactly three replicas run only when the smoke invocation completes and parses. It stops
 before additional scopes, human review, weak-label admission, training, UI/API
 work, or deterministic-layout mutation.
