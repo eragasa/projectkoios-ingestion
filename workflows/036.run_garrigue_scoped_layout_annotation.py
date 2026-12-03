@@ -80,6 +80,7 @@ OLLAMA_VERSION: Final = "0.40.16"
 SMOKE_SEED: Final = 196_613
 REPLICA_SEEDS: Final = (104_729, 130_363, 155_921)
 MAXIMUM_RESPONSE_BYTES: Final = 512_000
+OUTPUT_TOKEN_BUDGET: Final = 2_048
 SUPPORT_PATH: Final = Path(__file__).with_name(
     "035.prepare_garrigue_layout_annotation_case.py"
 )
@@ -244,6 +245,7 @@ def execute_scope_inference(
         prompt.prompt_id,
         SMOKE_SEED,
         REPLICA_SEEDS,
+        OUTPUT_TOKEN_BUDGET,
     )
     artifact_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     artifact_root.chmod(0o700)
@@ -279,7 +281,7 @@ def execute_scope_inference(
         image_byte_resolver=lambda reference: selected.image_bytes,
         transport=transport,
         context_tokens=16_384,
-        output_tokens=2_048,
+        output_tokens=OUTPUT_TOKEN_BUDGET,
         read_timeout_seconds=300.0,
     )
     smoke_request = model_request(
@@ -362,7 +364,7 @@ def execute_scope_inference(
         "full_page_crop_box_pixels": list(scope.full_page_crop_box_pixels),
         "prompt_id": prompt.prompt_id,
         "prompt_utf8_byte_length": prompt.utf8_byte_length,
-        "output_token_budget": 2_048,
+        "output_token_budget": OUTPUT_TOKEN_BUDGET,
         "read_timeout_seconds": 300.0,
         "resource_id": resource.resource_id,
         "smoke_seed": SMOKE_SEED,
