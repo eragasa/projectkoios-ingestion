@@ -69,8 +69,8 @@ class LayoutModelAnnotationResolutionRequest(
             raise ValueError("all model requests must bind the exact case")
         first = model_requests[0]
         if any(
-            item.resource != first.resource
-            or item.image != first.image
+            item.scope != first.scope
+            or item.resource != first.resource
             or item.prompt != first.prompt
             or item.configuration.temperature != first.configuration.temperature
             or item.configuration.maximum_response_bytes
@@ -78,7 +78,7 @@ class LayoutModelAnnotationResolutionRequest(
             for item in model_requests[1:]
         ):
             raise ValueError(
-                "replicas must share model, image, prompt, temperature, and "
+                "replicas must share scope, model, prompt, temperature, and "
                 "response limit"
             )
         object.__setattr__(

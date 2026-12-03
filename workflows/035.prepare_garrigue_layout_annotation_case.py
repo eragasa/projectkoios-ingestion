@@ -1,65 +1,20 @@
-"""Run three bounded Garrigue page-7 layout-annotation replicas."""
+"""Prepare the exact Garrigue page-7 parent case and diagnostic parity."""
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
-import os
 import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from projectkoios.ingestion.artifact.managed.media.type import (
-    ManagedArtifactMediaType,
-)
-from projectkoios.ingestion.artifact.managed.reference import (
-    ManagedArtifactReference,
-)
 from projectkoios.ingestion.cache import deserialize_extraction_result
-from projectkoios.ingestion.identity import stable_id
-from projectkoios.ingestion.json.canonical import CanonicalJsonSerializer
-from projectkoios.ingestion.layout.annotation.agent.ollama import (
-    OllamaLayoutAnnotator,
-)
 from projectkoios.ingestion.layout.annotation.human.evidence import (
     LayoutHumanFinalReviewEvidence,
-    LayoutHumanFinalReviewStatus,
-)
-from projectkoios.ingestion.layout.annotation.model.configuration import (
-    LayoutAnnotationModelConfiguration,
-)
-from projectkoios.ingestion.layout.annotation.model.parsing.actionizer import (
-    LayoutModelResponseParser,
-)
-from projectkoios.ingestion.layout.annotation.model.parsing.request import (
-    LayoutModelResponseParsingRequest,
-)
-from projectkoios.ingestion.layout.annotation.model.parsing.result import (
-    LayoutModelResponseParsingResult,
-)
-from projectkoios.ingestion.layout.annotation.model.prompt import (
-    LayoutAnnotationModelPrompt,
-)
-from projectkoios.ingestion.layout.annotation.model.request import (
-    LayoutAnnotationModelRequest,
-)
-from projectkoios.ingestion.layout.annotation.model.resolution.actionizer import (  # noqa: E501
-    LayoutModelAnnotationResolutionActionizer,
-)
-from projectkoios.ingestion.layout.annotation.model.resolution.policy import (
-    LayoutModelAnnotationResolutionPolicy,
-)
-from projectkoios.ingestion.layout.annotation.model.resolution.request import (
-    LayoutModelAnnotationResolutionRequest,
 )
 from projectkoios.ingestion.layout.annotation.model.resolution.result import (
     LayoutModelAnnotationResolutionResult,
-    LayoutModelAnnotationResolutionStatus,
-)
-from projectkoios.ingestion.layout.annotation.model.resource import (
-    LayoutAnnotationModelResource,
 )
 from projectkoios.ingestion.layout.contracts import (
     DeterministicLayoutProcessor,
@@ -76,8 +31,6 @@ from projectkoios.ingestion.layout.review.actionizer import (
 )
 from projectkoios.ingestion.layout.review.request import LayoutReviewRequest
 from projectkoios.ingestion.layout.review.result import LayoutReviewCase
-from projectkoios.ingestion.sha256.hash import SHA256Hash
-from projectkoios.llm.inference.ollama import OllamaTransport
 
 PDF_SHA256: Final = (
     "c5f0959d01a3a4f4c564f84d714fa500a3b64d2b50790249dc109b06ac56bd29"
@@ -363,242 +316,3 @@ def diagnostic_parity(
         "checks": checks,
         "matched": True,
     }
-
-
-def ensure_private_root(root: Path) -> Path:
-    """Create or validate one private external artifact directory."""
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if root.is_symlink() or not root.is_dir():
-        raise RuntimeError("artifact root must be a non-link directory")
-    root.chmod(0o700)
-    if stat.S_IMODE(root.stat().st_mode) != 0o700:
-        raise RuntimeError("artifact root must have mode 0700")
-    return root.resolve(strict=True)
-
-
-def write_private(path: Path, content: bytes) -> None:
-    """Create one immutable private artifact without replacing prior evidence."""
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path.parent.chmod(0o700)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    descriptor = os.open(path, flags, 0o600)
-    try:
-        with os.fdopen(descriptor, "wb", closefd=False) as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-    finally:
-        os.close(descriptor)
-    path.chmod(0o600)
-
-
-def canonical_bytes(value: object) -> bytes:
-    return CanonicalJsonSerializer.serialize_bytes(value) + b"\n"
-
-
-def execute_replicas(
-    *,
-    case: LayoutReviewCase,
-    image_bytes: bytes,
-    source_manifest: dict[str, object],
-    diagnostic_parity_evidence: dict[str, object],
-    artifact_root: Path,
-    endpoint: str = "http://127.0.0.1:11434",
-    transport: OllamaTransport | None = None,
-    seeds: tuple[int, int, int] = REPLICA_SEEDS,
-) -> GarrigueReplicaRun:
-    """Execute exactly three invocations, then parse and resolve once."""
-    if len(seeds) != 3 or len(set(seeds)) != 3:
-        raise ValueError("exactly three distinct replica seeds are required")
-    if sha256_bytes(image_bytes) != case.request.render.image_sha256:
-        raise ValueError("image bytes differ from the review case")
-    root = ensure_private_root(artifact_root)
-    resource = LayoutAnnotationModelResource(
-        provider_name="ollama",
-        model_name=MODEL_NAME,
-        model_version="qwen3.5-9b",
-        model_sha256=SHA256Hash(MODEL_SHA256),
-        runtime_name="ollama",
-        runtime_version=RUNTIME_VERSION,
-    )
-    prompt = LayoutAnnotationModelPrompt.create(case=case)
-    run_id = stable_id(
-        "garrigue-layout-annotation-replica-run",
-        "1.0",
-        case.case_id,
-        resource.resource_id,
-        prompt.prompt_id,
-        seeds,
-    )
-    run_root = root / run_id
-    run_root.mkdir(mode=0o700)
-    write_private(
-        run_root / "source-manifest.json", canonical_bytes(source_manifest)
-    )
-    write_private(run_root / "review-case.json", canonical_bytes(case))
-    write_private(
-        run_root / "diagnostic-parity.json",
-        canonical_bytes(diagnostic_parity_evidence),
-    )
-
-    image_reference = ManagedArtifactReference(
-        sha256=SHA256Hash(case.request.render.image_sha256),
-        byte_length=len(image_bytes),
-        media_type=ManagedArtifactMediaType.IMAGE_PNG,
-    )
-    annotator = OllamaLayoutAnnotator(
-        endpoint=endpoint,
-        image_byte_resolver=lambda reference: (
-            image_bytes if reference == image_reference else None
-        ),
-        transport=transport,
-        context_tokens=32_768,
-        output_tokens=8_192,
-        read_timeout_seconds=300.0,
-    )
-    parser = LayoutModelResponseParser()
-    parsing_results: list[LayoutModelResponseParsingResult] = []
-    for replica_index, seed in enumerate(seeds):
-        request = LayoutAnnotationModelRequest(
-            case=case,
-            resource=resource,
-            image=image_reference,
-            prompt=prompt,
-            configuration=LayoutAnnotationModelConfiguration(
-                temperature=0.0,
-                seed=seed,
-                maximum_response_bytes=256_000,
-            ),
-            replica_index=replica_index,
-        )
-        invocation = annotator.action(request=request)
-        replica_root = run_root / f"replica-{replica_index}"
-        write_private(
-            replica_root / "invocation.json", canonical_bytes(invocation)
-        )
-        if invocation.raw_response_bytes is not None:
-            write_private(
-                replica_root / "raw-response.json",
-                invocation.raw_response_bytes,
-            )
-        parsing = parser.action(
-            request=LayoutModelResponseParsingRequest(invocation=invocation)
-        )
-        write_private(replica_root / "parsing.json", canonical_bytes(parsing))
-        parsing_results.append(parsing)
-
-    resolution = LayoutModelAnnotationResolutionActionizer().action(
-        request=LayoutModelAnnotationResolutionRequest(
-            case=case,
-            policy=LayoutModelAnnotationResolutionPolicy(),
-            parsing_results=tuple(parsing_results),
-        )
-    )
-    write_private(run_root / "resolution.json", canonical_bytes(resolution))
-    final_review = None
-    if resolution.status is LayoutModelAnnotationResolutionStatus.ADMITTED:
-        final_review = LayoutHumanFinalReviewEvidence(
-            resolution=resolution,
-            status=LayoutHumanFinalReviewStatus.NOT_HUMAN_REVIEWED,
-        )
-        write_private(
-            run_root / "human-review.json", canonical_bytes(final_review)
-        )
-
-    artifact_identities = {
-        str(path.relative_to(run_root)): {
-            "sha256": sha256_bytes(path.read_bytes()),
-            "byte_length": path.stat().st_size,
-        }
-        for path in sorted(run_root.rglob("*"))
-        if path.is_file()
-    }
-    summary: dict[str, object] = {
-        "contract": "projectkoios.ingestion.garrigue-layout-annotation-run",
-        "version": "1.0",
-        "run_id": run_id,
-        "case_id": case.case_id,
-        "layout_result_id": case.layout_result_id,
-        "render_id": case.request.render.render_id,
-        "resource_id": resource.resource_id,
-        "prompt_id": prompt.prompt_id,
-        "replica_seeds": list(seeds),
-        "invocation_ids": [result.invocation_id for result in parsing_results],
-        "parsing_result_ids": [result.result_id for result in parsing_results],
-        "parsing_statuses": [result.status.value for result in parsing_results],
-        "candidate_ids": [
-            None if result.candidate is None else result.candidate.candidate_id
-            for result in parsing_results
-        ],
-        "resolution_id": resolution.result_id,
-        "resolution_status": resolution.status.value,
-        "resolution_candidate_id": (
-            None
-            if resolution.candidate is None
-            else resolution.candidate.candidate_id
-        ),
-        "human_review_id": (
-            None if final_review is None else final_review.review_id
-        ),
-        "human_review_status": (
-            "not_applicable_unresolved"
-            if final_review is None
-            else final_review.status.value
-        ),
-        "authority": "model_authored_non_authoritative",
-        "admission": (
-            "automated_unreviewed"
-            if resolution.status
-            is LayoutModelAnnotationResolutionStatus.ADMITTED
-            else "not_admitted_unresolved"
-        ),
-        "artifact_identities": artifact_identities,
-    }
-    write_private(run_root / "summary.json", canonical_bytes(summary))
-    return GarrigueReplicaRun(
-        run_id=run_id,
-        run_root=run_root,
-        resolution=resolution,
-        final_review=final_review,
-        summary=summary,
-    )
-
-
-def run(arguments: argparse.Namespace) -> GarrigueReplicaRun:
-    prepared = prepare_garrigue_case(
-        pdf_path=arguments.pdf,
-        extraction_path=arguments.extraction,
-        image_path=arguments.image,
-        packet_path=arguments.packet,
-    )
-    return execute_replicas(
-        case=prepared.case,
-        image_bytes=prepared.image_bytes,
-        source_manifest=prepared.source_manifest,
-        diagnostic_parity_evidence=prepared.diagnostic_parity,
-        artifact_root=arguments.artifact_root,
-        endpoint=arguments.endpoint,
-    )
-
-
-def parser() -> argparse.ArgumentParser:
-    value = argparse.ArgumentParser(description=__doc__)
-    value.add_argument("--artifact-root", type=Path, required=True)
-    value.add_argument("--pdf", type=Path, default=DEFAULT_PDF)
-    value.add_argument("--extraction", type=Path, default=DEFAULT_EXTRACTION)
-    value.add_argument("--image", type=Path, default=DEFAULT_IMAGE)
-    value.add_argument("--packet", type=Path, default=DEFAULT_PACKET)
-    value.add_argument("--endpoint", default="http://127.0.0.1:11434")
-    return value
-
-
-def main() -> int:
-    result = run(parser().parse_args())
-    print(CanonicalJsonSerializer.serialize_text(result.summary))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -49,6 +49,9 @@ from projectkoios.ingestion.layout.annotation.model.request import (
 from projectkoios.ingestion.layout.annotation.model.resource import (
     LayoutAnnotationModelResource,
 )
+from projectkoios.ingestion.layout.annotation.model.scope import (
+    LayoutAnnotationModelScope,
+)
 from projectkoios.ingestion.layout.contracts import (
     DeterministicLayoutProcessor,
 )
@@ -135,11 +138,39 @@ def _case() -> LayoutReviewCase:
     )
 
 
+def _scope(case: LayoutReviewCase) -> LayoutAnnotationModelScope:
+    render = case.request.render
+    crop = (0.0, 0.0, float(render.image_width), float(render.image_height))
+    return LayoutAnnotationModelScope(
+        case_id=case.case_id,
+        parent_render_id=render.render_id,
+        parent_image_width=render.image_width,
+        parent_image_height=render.image_height,
+        block_ids=tuple(
+            block.block_id for block in case.request.layout.input_text_blocks
+        ),
+        proposal_ids=tuple(
+            proposal.proposal_id for proposal in case.request.proposals
+        ),
+        full_page_crop_box_pixels=crop,
+        source_crop_box=render.mapping.pixel_box_to_source_box(crop),
+        image=ManagedArtifactReference(
+            sha256=render.image_sha256,
+            byte_length=len(_IMAGE_BYTES),
+            media_type=ManagedArtifactMediaType.IMAGE_PNG,
+        ),
+        crop_to_full_page_pixel_matrix=(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+        full_page_to_crop_pixel_matrix=(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+    )
+
+
 def _model_response(case: LayoutReviewCase) -> str:
+    scope = _scope(case)
     return json.dumps(
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "case_id": case.case_id,
+            "scope_id": scope.scope_id,
             "outcome": "no_failure_observed",
             "regions": [],
             "order_edges": [],
@@ -151,8 +182,10 @@ def _model_response(case: LayoutReviewCase) -> str:
 
 
 def _request(case: LayoutReviewCase) -> LayoutAnnotationModelRequest:
+    scope = _scope(case)
     return LayoutAnnotationModelRequest(
         case=case,
+        scope=scope,
         resource=LayoutAnnotationModelResource(
             provider_name="ollama",
             model_name=_MODEL,
@@ -161,12 +194,7 @@ def _request(case: LayoutReviewCase) -> LayoutAnnotationModelRequest:
             runtime_name="ollama",
             runtime_version=_RUNTIME_VERSION,
         ),
-        image=ManagedArtifactReference(
-            sha256=case.request.render.image_sha256,
-            byte_length=len(_IMAGE_BYTES),
-            media_type=ManagedArtifactMediaType.IMAGE_PNG,
-        ),
-        prompt=LayoutAnnotationModelPrompt.create(case=case),
+        prompt=LayoutAnnotationModelPrompt.create(case=case, scope=scope),
         configuration=LayoutAnnotationModelConfiguration(
             temperature=0.25,
             seed=17,

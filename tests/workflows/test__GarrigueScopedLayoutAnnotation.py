@@ -9,7 +9,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 
-import pytest
+from projectkoios.ingestion.artifact.managed.media.type import (
+    ManagedArtifactMediaType,
+)
+from projectkoios.ingestion.artifact.managed.reference import (
+    ManagedArtifactReference,
+)
 from projectkoios.ingestion.integrations.layout_parser.actionizer import (
     LayoutParserRegionProposalActionizer,
 )
@@ -19,11 +24,14 @@ from projectkoios.ingestion.integrations.layout_parser.detection import (
 from projectkoios.ingestion.integrations.layout_parser.request import (
     LayoutParserProposalRequest,
 )
-from projectkoios.ingestion.layout.annotation.human.evidence import (
-    LayoutHumanFinalReviewStatus,
-)
 from projectkoios.ingestion.layout.annotation.model.resolution.result import (
     LayoutModelAnnotationResolutionStatus,
+)
+from projectkoios.ingestion.layout.annotation.model.scope import (
+    LayoutAnnotationModelScope,
+)
+from projectkoios.ingestion.layout.annotation.model.slicer import (
+    LayoutAnnotationModelScopeSlice,
 )
 from projectkoios.ingestion.layout.contracts import DeterministicLayoutProcessor
 from projectkoios.ingestion.layout.render.evidence import (
@@ -37,28 +45,31 @@ from projectkoios.ingestion.layout.review.configuration import (
 )
 from projectkoios.ingestion.layout.review.request import LayoutReviewRequest
 from projectkoios.ingestion.layout.review.result import LayoutReviewCase
+from projectkoios.ingestion.sha256.hash import SHA256Hash
 from projectkoios.llm.inference.ollama import (
     OllamaHttpResponse,
     OllamaTransport,
+    OllamaTransportError,
+    OllamaTransportFailureKind,
 )
 
 from tests.projectkoios.ingestion.layout.review.layout_review_support import (
     LayoutReviewFixture,
 )
 
-_IMAGE = b"workflow-layout-page-image"
+_IMAGE = b"workflow-scoped-layout-image"
 
 
 def load_workflow(repository_root: Path) -> ModuleType:
     path = (
         repository_root
-        / "workflows/035.run_garrigue_layout_annotation_replicas.py"
+        / "workflows/036.run_garrigue_scoped_layout_annotation.py"
     )
     spec = importlib.util.spec_from_file_location(
-        "garrigue_layout_annotation_replica_workflow", path
+        "garrigue_scoped_layout_annotation_workflow", path
     )
     if spec is None or spec.loader is None:
-        raise RuntimeError("cannot load Garrigue annotation workflow")
+        raise RuntimeError("cannot load scoped Garrigue workflow")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -110,11 +121,41 @@ def review_case() -> LayoutReviewCase:
     )
 
 
-def response_content(case: LayoutReviewCase) -> str:
+def scope_slice(case: LayoutReviewCase) -> LayoutAnnotationModelScopeSlice:
+    render = case.request.render
+    crop = (0.0, 0.0, float(render.image_width), float(render.image_height))
+    scope = LayoutAnnotationModelScope(
+        case_id=case.case_id,
+        parent_render_id=render.render_id,
+        parent_image_width=render.image_width,
+        parent_image_height=render.image_height,
+        block_ids=tuple(
+            block.block_id for block in case.request.layout.input_text_blocks
+        ),
+        proposal_ids=tuple(
+            proposal.proposal_id for proposal in case.request.proposals
+        ),
+        full_page_crop_box_pixels=crop,
+        source_crop_box=render.mapping.pixel_box_to_source_box(crop),
+        image=ManagedArtifactReference(
+            sha256=SHA256Hash(hashlib.sha256(_IMAGE).hexdigest()),
+            byte_length=len(_IMAGE),
+            media_type=ManagedArtifactMediaType.IMAGE_PNG,
+        ),
+        crop_to_full_page_pixel_matrix=(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+        full_page_to_crop_pixel_matrix=(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+    )
+    return LayoutAnnotationModelScopeSlice(scope=scope, image_bytes=_IMAGE)
+
+
+def response_content(
+    case: LayoutReviewCase, scope: LayoutAnnotationModelScope
+) -> str:
     return json.dumps(
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "case_id": case.case_id,
+            "scope_id": scope.scope_id,
             "outcome": "no_failure_observed",
             "regions": [],
             "order_edges": [],
@@ -128,6 +169,8 @@ def response_content(case: LayoutReviewCase) -> str:
 @dataclass
 class FakeTransport(OllamaTransport):
     case: LayoutReviewCase
+    scope: LayoutAnnotationModelScope
+    fail_chat: bool = False
     calls: list[dict[str, object]] = field(default_factory=list)
 
     def request(
@@ -160,12 +203,16 @@ class FakeTransport(OllamaTransport):
         elif path == "/api/show":
             value = {"capabilities": ["completion", "vision"]}
         elif path == "/api/chat":
+            if self.fail_chat:
+                raise OllamaTransportError(
+                    OllamaTransportFailureKind.TIMEOUT, "fixture timeout"
+                )
             value = {
                 "model": "qwen3.5:9b",
                 "created_at": "2026-12-03T00:00:00Z",
                 "message": {
                     "role": "assistant",
-                    "content": response_content(self.case),
+                    "content": response_content(self.case, self.scope),
                 },
                 "done": True,
                 "done_reason": "stop",
@@ -179,73 +226,71 @@ class FakeTransport(OllamaTransport):
         )
 
 
-def test__replica_workflow__runs_exactly_three_distinct_seeded_invocations(
+def test__workflow__runs_smoke_then_exactly_three_replicas(
     repository_root: Path,
     tmp_path: Path,
 ) -> None:
     workflow = load_workflow(repository_root)
     case = review_case()
-    transport = FakeTransport(case)
-    root = tmp_path / "private-artifacts"
+    selected = scope_slice(case)
+    transport = FakeTransport(case, selected.scope)
 
-    result = workflow.execute_replicas(
+    result = workflow.execute_scope_inference(
         case=case,
-        image_bytes=_IMAGE,
+        selected=selected,
+        parent_case_payload={"fixture": True},
         source_manifest={"fixture": True},
         diagnostic_parity_evidence={"matched": True},
-        artifact_root=root,
+        artifact_root=tmp_path / "private-artifacts",
         transport=transport,
     )
 
     chat_calls = [
         call for call in transport.calls if call["path"] == "/api/chat"
     ]
-    assert len(chat_calls) == 3
+    assert len(chat_calls) == 4
     assert [
         json.loads(call["body"])["options"]["seed"] for call in chat_calls
     ] == [
+        196613,
         104729,
         130363,
         155921,
     ]
+    assert result.resolution is not None
     assert (
         result.resolution.status
         is LayoutModelAnnotationResolutionStatus.ADMITTED
     )
-    assert result.final_review is not None
-    assert (
-        result.final_review.status
-        is LayoutHumanFinalReviewStatus.NOT_HUMAN_REVIEWED
-    )
-    assert result.summary["authority"] == "model_authored_non_authoritative"
-    assert result.summary["admission"] == "automated_unreviewed"
+    assert result.summary["provider_chat_call_count"] == 4
     assert stat.S_IMODE(result.run_root.stat().st_mode) == 0o700
-    assert len(list(result.run_root.glob("replica-*/invocation.json"))) == 3
     assert len(list(result.run_root.glob("replica-*/raw-response.json"))) == 3
-    assert all(
-        stat.S_IMODE(path.stat().st_mode) == 0o600
-        for path in result.run_root.rglob("*")
-        if path.is_file()
-    )
+    assert stat.S_IMODE((result.run_root / "crop.png").stat().st_mode) == 0o600
 
 
-def test__replica_workflow__rejects_seed_set_before_provider_call(
+def test__workflow__stops_after_failed_smoke(
     repository_root: Path,
     tmp_path: Path,
 ) -> None:
     workflow = load_workflow(repository_root)
     case = review_case()
-    transport = FakeTransport(case)
+    selected = scope_slice(case)
+    transport = FakeTransport(case, selected.scope, fail_chat=True)
 
-    with pytest.raises(ValueError, match="three distinct replica seeds"):
-        workflow.execute_replicas(
-            case=case,
-            image_bytes=_IMAGE,
-            source_manifest={"fixture": True},
-            diagnostic_parity_evidence={"matched": True},
-            artifact_root=tmp_path / "private-artifacts",
-            transport=transport,
-            seeds=(1, 1, 2),
-        )
+    result = workflow.execute_scope_inference(
+        case=case,
+        selected=selected,
+        parent_case_payload={"fixture": True},
+        source_manifest={"fixture": True},
+        diagnostic_parity_evidence={"matched": True},
+        artifact_root=tmp_path / "private-artifacts",
+        transport=transport,
+    )
 
-    assert transport.calls == []
+    assert (
+        len([call for call in transport.calls if call["path"] == "/api/chat"])
+        == 1
+    )
+    assert result.replica_invocations == ()
+    assert result.resolution is None
+    assert result.summary["provider_chat_call_count"] == 1

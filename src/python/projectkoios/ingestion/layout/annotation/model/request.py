@@ -1,4 +1,4 @@
-"""Exact provider-neutral model annotation request."""
+"""Exact provider-neutral scoped model annotation request."""
 
 from __future__ import annotations
 
@@ -22,6 +22,9 @@ from projectkoios.ingestion.layout.annotation.model.prompt import (
 from projectkoios.ingestion.layout.annotation.model.resource import (
     LayoutAnnotationModelResource,
 )
+from projectkoios.ingestion.layout.annotation.model.scope import (
+    LayoutAnnotationModelScope,
+)
 from projectkoios.ingestion.layout.review.result import LayoutReviewCase
 
 
@@ -30,14 +33,14 @@ class LayoutAnnotationModelRequest(
     AbstractImmutableDataObject,
     DataObjectActionRequest,
 ):
-    """Request one model-authored annotation over one exact review case."""
+    """Request one model annotation over one exact crop-scoped case view."""
 
     CONTRACT_NAME: ClassVar[str] = "layout-annotation-model-request"
-    CONTRACT_VERSION: ClassVar[str] = "1.0"
+    CONTRACT_VERSION: ClassVar[str] = "2.0"
 
     case: LayoutReviewCase
+    scope: LayoutAnnotationModelScope
     resource: LayoutAnnotationModelResource
-    image: ManagedArtifactReference
     prompt: LayoutAnnotationModelPrompt
     configuration: LayoutAnnotationModelConfiguration
     replica_index: int
@@ -46,20 +49,15 @@ class LayoutAnnotationModelRequest(
     def __post_init__(self) -> None:
         if type(self.case) is not LayoutReviewCase:
             raise TypeError("case must be LayoutReviewCase")
+        if type(self.scope) is not LayoutAnnotationModelScope:
+            raise TypeError("scope must be LayoutAnnotationModelScope")
+        self.scope.validate_against(self.case)
         if type(self.resource) is not LayoutAnnotationModelResource:
             raise TypeError("resource must be LayoutAnnotationModelResource")
-        if type(self.image) is not ManagedArtifactReference:
-            raise TypeError("image must be ManagedArtifactReference")
-        render = self.case.request.render
-        if (
-            self.image.sha256 != render.image_sha256
-            or self.image.media_type.value != render.image_media_type
-        ):
-            raise ValueError("image reference differs from render evidence")
         if type(self.prompt) is not LayoutAnnotationModelPrompt:
             raise TypeError("prompt must be LayoutAnnotationModelPrompt")
-        if self.prompt.case != self.case:
-            raise ValueError("prompt is not canonical for the review case")
+        if self.prompt.scope != self.scope or self.prompt.case != self.case:
+            raise ValueError("prompt is not canonical for the model scope")
         if type(self.configuration) is not LayoutAnnotationModelConfiguration:
             raise TypeError(
                 "configuration must be LayoutAnnotationModelConfiguration"
@@ -77,16 +75,21 @@ class LayoutAnnotationModelRequest(
                 self.CONTRACT_NAME,
                 self.CONTRACT_VERSION,
                 self.case.case_id,
+                self.scope.scope_id,
                 self.resource.resource_id,
-                self.image.artifact_id,
                 self.prompt.prompt_id,
                 self.configuration.configuration_id,
                 self.replica_index,
             ),
         )
 
+    @property
+    def image(self) -> ManagedArtifactReference:
+        """Return the exact crop image identity sent to the provider."""
+        return self.scope.image
+
     def document_bytes(self) -> bytes:
-        """Return the exact canonical non-media model request document."""
+        """Return the exact canonical non-media scoped request document."""
         render = self.case.request.render
         return CanonicalJsonSerializer.serialize_bytes(
             {
@@ -94,6 +97,21 @@ class LayoutAnnotationModelRequest(
                 "contract_version": self.CONTRACT_VERSION,
                 "request_id": self.request_id,
                 "case_id": self.case.case_id,
+                "scope": {
+                    "scope_id": self.scope.scope_id,
+                    "block_ids": list(self.scope.block_ids),
+                    "proposal_ids": list(self.scope.proposal_ids),
+                    "full_page_crop_box_pixels": list(
+                        self.scope.full_page_crop_box_pixels
+                    ),
+                    "source_crop_box": list(self.scope.source_crop_box),
+                    "crop_to_full_page_pixel_matrix": list(
+                        self.scope.crop_to_full_page_pixel_matrix
+                    ),
+                    "full_page_to_crop_pixel_matrix": list(
+                        self.scope.full_page_to_crop_pixel_matrix
+                    ),
+                },
                 "resource": {
                     "resource_id": self.resource.resource_id,
                     "provider_name": self.resource.provider_name,
@@ -108,6 +126,8 @@ class LayoutAnnotationModelRequest(
                     "sha256": self.image.sha256,
                     "byte_length": self.image.byte_length,
                     "media_type": self.image.media_type,
+                    "width": self.scope.crop_width,
+                    "height": self.scope.crop_height,
                 },
                 "prompt": {
                     "prompt_id": self.prompt.prompt_id,
@@ -129,7 +149,7 @@ class LayoutAnnotationModelRequest(
                     ),
                 },
                 "replica_index": self.replica_index,
-                "render": {
+                "parent_render": {
                     "render_id": render.render_id,
                     "image_media_type": render.image_media_type,
                     "image_sha256": render.image_sha256,

@@ -66,6 +66,9 @@ from projectkoios.ingestion.layout.annotation.model.resolution.result import (
 from projectkoios.ingestion.layout.annotation.model.resource import (
     LayoutAnnotationModelResource,
 )
+from projectkoios.ingestion.layout.annotation.model.scope import (
+    LayoutAnnotationModelScope,
+)
 from projectkoios.ingestion.layout.annotation.region import (
     LayoutRegionAnnotation,
 )
@@ -96,6 +99,36 @@ def model_resource() -> LayoutAnnotationModelResource:
     )
 
 
+def model_scope(
+    case: LayoutReviewCase,
+    *,
+    image_byte_length: int = 128,
+) -> LayoutAnnotationModelScope:
+    render = case.request.render
+    crop = (0.0, 0.0, float(render.image_width), float(render.image_height))
+    return LayoutAnnotationModelScope(
+        case_id=case.case_id,
+        parent_render_id=render.render_id,
+        parent_image_width=render.image_width,
+        parent_image_height=render.image_height,
+        block_ids=tuple(
+            block.block_id for block in case.request.layout.input_text_blocks
+        ),
+        proposal_ids=tuple(
+            proposal.proposal_id for proposal in case.request.proposals
+        ),
+        full_page_crop_box_pixels=crop,
+        source_crop_box=render.mapping.pixel_box_to_source_box(crop),
+        image=ManagedArtifactReference(
+            sha256=render.image_sha256,
+            byte_length=image_byte_length,
+            media_type=ManagedArtifactMediaType.IMAGE_PNG,
+        ),
+        crop_to_full_page_pixel_matrix=(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+        full_page_to_crop_pixel_matrix=(1.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+    )
+
+
 def model_response(
     case: LayoutReviewCase,
     *,
@@ -104,10 +137,12 @@ def model_response(
     order_edges: list[object] | None = None,
     failures: list[object] | None = None,
 ) -> str:
+    scope = model_scope(case)
     return CanonicalJsonSerializer.serialize_text(
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "case_id": case.case_id,
+            "scope_id": scope.scope_id,
             "outcome": outcome,
             "regions": regions or [],
             "order_edges": order_edges or [],
@@ -126,15 +161,12 @@ def model_invocation(
     configuration: LayoutAnnotationModelConfiguration | None = None,
     failed: bool = False,
 ) -> LayoutAnnotationModelInvocationResult:
-    prompt = LayoutAnnotationModelPrompt.create(case=case)
+    scope = model_scope(case, image_byte_length=image_byte_length)
+    prompt = LayoutAnnotationModelPrompt.create(case=case, scope=scope)
     request = LayoutAnnotationModelRequest(
         case=case,
+        scope=scope,
         resource=resource or model_resource(),
-        image=ManagedArtifactReference(
-            sha256=case.request.render.image_sha256,
-            byte_length=image_byte_length,
-            media_type=ManagedArtifactMediaType.IMAGE_PNG,
-        ),
         prompt=prompt,
         configuration=configuration or LayoutAnnotationModelConfiguration(),
         replica_index=replica_index,
@@ -199,11 +231,12 @@ def resolution_request(
 
 def test__prompt_and_invocation_retain_exact_lineage() -> None:
     _, _, _, case = LayoutReviewFixture().prepared_case()
-    prompt = LayoutAnnotationModelPrompt.create(case=case)
+    scope = model_scope(case)
+    prompt = LayoutAnnotationModelPrompt.create(case=case, scope=scope)
 
     result = parsing_result(case, 0, model_response(case))
 
-    assert prompt == LayoutAnnotationModelPrompt.create(case=case)
+    assert prompt == LayoutAnnotationModelPrompt.create(case=case, scope=scope)
     assert case.case_id in prompt.text
     assert case.request.render.image_sha256 in prompt.text
     assert result.status is LayoutModelResponseParsingStatus.PARSED
@@ -217,15 +250,16 @@ def test__prompt_and_invocation_retain_exact_lineage() -> None:
         == result.request.invocation.request.document_bytes()
     )
     assert result.request.invocation.request_document_byte_length > 0
-    with pytest.raises(ValueError, match="differs from render evidence"):
-        replace(
-            result.request.invocation.request,
-            image=ManagedArtifactReference(
-                sha256=SHA256Hash("d" * 64),
-                byte_length=128,
-                media_type=ManagedArtifactMediaType.IMAGE_PNG,
-            ),
-        )
+    substituted_scope = replace(
+        scope,
+        image=ManagedArtifactReference(
+            sha256=SHA256Hash("d" * 64),
+            byte_length=128,
+            media_type=ManagedArtifactMediaType.IMAGE_PNG,
+        ),
+    )
+    with pytest.raises(ValueError, match="prompt is not canonical"):
+        replace(result.request.invocation.request, scope=substituted_scope)
 
 
 def test__invocation_rejects_substituted_request_document() -> None:
@@ -249,16 +283,20 @@ def test__parser_rejects_malformed_utf8() -> None:
 
 def test__parser_rejects_duplicate_fields_and_unknown_fields() -> None:
     _, _, _, case = LayoutReviewFixture().prepared_case()
+    scope = model_scope(case)
     duplicate = (
-        '{"schema_version":1,"schema_version":1,"case_id":"'
+        '{"schema_version":2,"schema_version":2,"case_id":"'
         + case.case_id
+        + '","scope_id":"'
+        + scope.scope_id
         + '","outcome":"no_failure_observed","regions":[],'
         '"order_edges":[],"failures":[]}'
     )
     unknown = CanonicalJsonSerializer.serialize_text(
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "case_id": case.case_id,
+            "scope_id": scope.scope_id,
             "outcome": "no_failure_observed",
             "regions": [],
             "order_edges": [],
@@ -286,7 +324,7 @@ def test__parser_rejects_unknown_evidence_references() -> None:
         regions=[
             {
                 "kind": "text",
-                "bounding_box_pixels": [1.0, 1.0, 10.0, 10.0],
+                "bounding_box_crop_pixels": [1.0, 1.0, 10.0, 10.0],
                 "block_ids": ["unknown-block"],
             }
         ],
@@ -296,7 +334,7 @@ def test__parser_rejects_unknown_evidence_references() -> None:
 
     assert result.status is LayoutModelResponseParsingStatus.REJECTED
     assert result.limitation is not None
-    assert result.limitation.code.value == "invalid_annotation"
+    assert result.limitation.code.value == "invalid_schema"
 
 
 def test__parser_classifies_adversarial_failures_exactly() -> None:
@@ -306,7 +344,7 @@ def test__parser_classifies_adversarial_failures_exactly() -> None:
     )
     valid_region = {
         "kind": "text",
-        "bounding_box_pixels": [1.0, 1.0, 10.0, 10.0],
+        "bounding_box_crop_pixels": [1.0, 1.0, 10.0, 10.0],
         "block_ids": [first_block_id],
     }
     duplicate_edge = {
@@ -336,7 +374,7 @@ def test__parser_classifies_adversarial_failures_exactly() -> None:
             base.replace(
                 '"regions":[]',
                 '"regions":[{"kind":"text",'
-                '"bounding_box_pixels":[0,0,NaN,1],'
+                '"bounding_box_crop_pixels":[0,0,NaN,1],'
                 f'"block_ids":["{first_block_id}"]}}]',
             ),
             LayoutModelAnnotationLimitationCode.MALFORMED_JSON,
@@ -363,7 +401,7 @@ def test__parser_classifies_adversarial_failures_exactly() -> None:
                 regions=[
                     {
                         **valid_region,
-                        "bounding_box_pixels": [
+                        "bounding_box_crop_pixels": [
                             1.0,
                             1.0,
                             case.image_width + 1.0,
@@ -383,7 +421,7 @@ def test__parser_classifies_adversarial_failures_exactly() -> None:
                     {**valid_failure, "proposal_ids": ["unknown-proposal"]}
                 ],
             ),
-            LayoutModelAnnotationLimitationCode.INVALID_ANNOTATION,
+            LayoutModelAnnotationLimitationCode.INVALID_SCHEMA,
         ),
         (
             "unknown region index",
@@ -504,10 +542,12 @@ def test__parser_classifies_failed_invocation_exactly() -> None:
 
 def test__parsing_result_rejects_incorrect_limitation_classifications() -> None:
     _, _, _, case = LayoutReviewFixture().prepared_case()
+    scope = model_scope(case)
     unknown = CanonicalJsonSerializer.serialize_text(
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "case_id": case.case_id,
+            "scope_id": scope.scope_id,
             "outcome": "no_failure_observed",
             "regions": [],
             "order_edges": [],
@@ -521,7 +561,7 @@ def test__parsing_result_rejects_incorrect_limitation_classifications() -> None:
         regions=[
             {
                 "kind": "text",
-                "bounding_box_pixels": [1.0, 1.0, 10.0, 10.0],
+                "bounding_box_crop_pixels": [1.0, 1.0, 10.0, 10.0],
                 "block_ids": ["unknown-block"],
             }
         ],
@@ -541,7 +581,7 @@ def test__parsing_result_rejects_incorrect_limitation_classifications() -> None:
         ),
         (
             model_invocation(case, 0, invalid_annotation),
-            LayoutModelAnnotationLimitationCode.INVALID_SCHEMA,
+            LayoutModelAnnotationLimitationCode.INVALID_ANNOTATION,
         ),
     )
 
@@ -588,12 +628,12 @@ def test__resolution_admits_semantic_array_permutations() -> None:
     )
     first_region = {
         "kind": "text",
-        "bounding_box_pixels": [1.0, 1.0, 10.0, 10.0],
+        "bounding_box_crop_pixels": [1.0, 1.0, 10.0, 10.0],
         "block_ids": [first_block_id, second_block_id],
     }
     second_region = {
         "kind": "text",
-        "bounding_box_pixels": [11.0, 1.0, 20.0, 10.0],
+        "bounding_box_crop_pixels": [11.0, 1.0, 20.0, 10.0],
         "block_ids": [second_block_id],
     }
     first = model_response(
@@ -653,7 +693,7 @@ def test__resolution_request_rejects_replica_lineage_mismatches() -> None:
     )
 
     shared_lineage_message = (
-        "share model, image, prompt, temperature, and response limit"
+        "share scope, model, prompt, temperature, and response limit"
     )
     invalid_sets = (
         (

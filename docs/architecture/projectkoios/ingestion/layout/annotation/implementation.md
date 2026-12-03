@@ -22,17 +22,23 @@ approvals, checkpoints, or publication occur.
 
 `LayoutAnnotationModelRequest` binds:
 
-- one exact `LayoutReviewCase`;
+- one exact parent `LayoutReviewCase`;
+- one exact `LayoutAnnotationModelScope`;
 - one exact `LayoutAnnotationModelResource`;
-- one locator-free `ManagedArtifactReference` matching the case render;
-- one case-derived `LayoutAnnotationModelPrompt`;
+- one scope-derived `LayoutAnnotationModelPrompt`;
 - one bounded `LayoutAnnotationModelConfiguration`; and
 - one replica index.
 
+The scope is a locator-free serializable view contract. It binds the parent case
+and render identities, an exact parent-ordered subset of block and proposal
+identities, an integer full-page crop, its source-page box, exact crop bytes by
+managed artifact identity, and inverse crop/full-page pixel translations. The
+scope validates against the complete parent case before prompting or invocation.
+
 The prompt retains exact UTF-8 text, byte length, template digest, rendered
-prompt digest, response-schema digest, and case identity. Its manifest includes
-the authoritative layout-result identity, render identity and image digest,
-block review evidence, proposals, geometry, and review reasons.
+prompt digest, response-schema digest, case identity, and scope identity. Its
+manifest contains only scoped block/proposal evidence and crop-local geometry,
+plus the deterministic mapping back to the full page.
 
 `LayoutAnnotationModelResource` records provider, model name/version and digest,
 and runtime name/version. These are domain values rather than vendor SDK types.
@@ -47,11 +53,36 @@ exact prompt, schema lineage, model/runtime resource, managed image reference,
 sampling values, replica, and render/image identity. The port owns one invocation only. It does not infer
 retries or Workflow lifecycle.
 
-Large page-image bytes remain outside the contract. The request document binds
-the exact render and image digest; a concrete integration must resolve and
-verify bytes through an explicit provider boundary. Provider-specific wire
-encoding is integration evidence and must not be confused with the canonical
-request document.
+Large image bytes remain outside the request document. The provider receives
+only the exact crop bytes bound by the scope; a concrete integration must
+resolve and verify them through an explicit provider boundary. Provider-specific
+wire encoding is integration evidence and must not be confused with the
+canonical request document.
+
+## Deterministic scope slicing
+
+`DeterministicLayoutAnnotationModelScopeSlicer` derives connected components
+from positive intersections among Ingestion-owned native block geometries. It
+retains only components within configured block-count bounds, computes a
+clamped integer crop with fixed padding, includes only bounded intersecting
+proposal evidence, and emits deterministic PNG crop bytes. References units or
+crops are not inputs to this derivation and may be used only for diagnostics.
+
+The full-page review case remains parent evidence. A failed full-page inference
+is negative evidence and does not authorize timeout escalation. Subsequent
+inference uses one bounded scope and has no full-page compatibility request.
+
+## Typed record serialization
+
+Serializable retained records use `BaseTypedRecord`, copied from the
+ksdft2effmass typed-record strategy. The base declares `_mapping`/`_from_mapping`
+and owns final `to_dict`, `from_dict`, `to_json`, and `from_json` boundaries without
+inferred defaults. `SemanticTypedRecord` preserves that exact base boundary
+while exposing public semantic mapping methods in domains that prohibit private
+member behavior. `StrWireEnum` supplies explicit stable string mappings for
+future ordinary Enum vocabularies without implicit `str` inheritance.
+`LayoutAnnotationModelScope` round-trips byte-for-byte through these boundaries
+and revalidates its derived identity on reconstruction.
 
 ## Strict typed parsing
 
@@ -66,17 +97,19 @@ output fail closed.
 
 The model response has an exact field set:
 
-- schema version and exact case identity;
+- schema version and exact case and scope identities;
 - one closed annotation outcome;
-- corrected regions with kinds, pixel boxes, and native block identities;
+- corrected regions with kinds, crop-local pixel boxes, and scoped native block
+  identities;
 - directed reading-order edges; and
 - failure annotations with explicit block, proposal, and corrected-region
   references.
 
 Unknown fields and vocabulary are rejected. Region indexes are resolved only
-within the same response. Existing annotation validation then checks case
-identity, render bounds, native block and proposal references, duplicate use,
-reading-order acyclicity, and outcome consistency.
+within the same response. Block, proposal, and reading-order references cannot
+leave the scope. Crop-local region boxes are bounds-checked and translated into
+full-page pixels before existing annotation validation checks case identity,
+render bounds, duplicate use, reading-order acyclicity, and outcome consistency.
 
 A valid parse yields `LayoutModelAnnotationCandidate`. Unordered reference
 arrays and annotation collections are normalized for candidate identity, while
@@ -91,9 +124,9 @@ response.
 `LayoutModelAnnotationResolutionPolicy` requires at least two invocations and at
 least two agreeing valid candidates. `LayoutModelAnnotationResolutionRequest`
 requires the exact configured replica count, canonical replica ordering,
-distinct invocation identities, and identical case, model resource, prompt,
-temperature, and response limit. Replica seeds may differ while remaining
-explicitly bound into each invocation request.
+distinct invocation identities, and identical case, scope, model resource,
+prompt, temperature, and response limit. Replica seeds may differ while
+remaining explicitly bound into each invocation request.
 
 `LayoutModelAnnotationResolutionActionizer` is pure. It admits a candidate only
 when:

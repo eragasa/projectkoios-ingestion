@@ -39,6 +39,28 @@ This tranche does not reuse the transcription-only
 Garrigue case, run replicas, admit `automated_unreviewed` resolution, expose an
 annotation service/UI, or train a model.
 
+## Garrigue replay and scoped inference tranche
+
+The exact corrected-v7 page-7 case was reconstructed from retained
+Ingestion-owned source evidence. A bounded full-page run with 98 blocks, no
+region proposals, a 26,134-byte prompt, and a 1190x1684 image produced three
+`ollama.chat.timeout` failures at the existing 300-second limit. That private
+run remains immutable negative evidence; it must not be retried by merely
+raising the timeout.
+
+The follow-up tranche introduces `LayoutAnnotationModelScope`, deterministic
+overlap-connected slicing, crop-local prompts and responses, and deterministic
+mapping of parsed crop geometry into parent full-page coordinates. It performs
+one pinned smoke call on the smallest bounded ambiguous scope. Exactly three
+replicas run only when the smoke invocation completes and parses. It stops
+before additional scopes, human review, weak-label admission, training, UI/API
+work, or deterministic-layout mutation.
+
+Reusable retained-record boundaries follow the ksdft2effmass pattern:
+`BaseTypedRecord` owns final `to_dict`/`from_dict` and
+`to_json`/`from_json` methods, concrete records own exact mappings, and
+`StrWireEnum` owns explicit ordinary-Enum string labels.
+
 ## Later phases
 
 1. Construct and replay the Garrigue `LayoutReviewCase` using exact
