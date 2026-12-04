@@ -52,7 +52,10 @@ non-media request document, exact raw response bytes when present, provider and
 assistant response identities even for bounded failures, the bound semantic
 request, and a provider-neutral outcome. The generic Ollama boundary maps a
 `length` done reason to `OUTPUT_LIMIT`; the layout adapter maps that to
-`RESPONSE_LIMIT` and never parses or admits truncated content. The
+`RESPONSE_LIMIT` and never parses or admits truncated content. Bounded
+workflow executions may emit elapsed-time terminal heartbeats while a provider
+request is pending; heartbeats carry no partial model content and do not alter
+persisted annotation evidence. The
 request document is reconstructed and compared byte-for-byte. It includes the
 exact prompt, schema lineage, model/runtime resource, managed image reference,
 sampling values, replica, and render/image identity. The port owns one invocation only. It does not infer
