@@ -5,6 +5,7 @@ import importlib.util
 import json
 import stat
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -169,6 +170,7 @@ class FakeTransport(OllamaTransport):
     case: LayoutReviewCase
     scope: LayoutAnnotationModelScope
     fail_chat: bool = False
+    chat_delay_seconds: float = 0.0
     calls: list[dict[str, object]] = field(default_factory=list)
 
     def request(
@@ -182,7 +184,13 @@ class FakeTransport(OllamaTransport):
         read_timeout_seconds: float,
         max_response_bytes: int,
     ) -> OllamaHttpResponse:
-        self.calls.append({"path": path, "body": body})
+        self.calls.append(
+            {
+                "body": body,
+                "path": path,
+                "read_timeout_seconds": read_timeout_seconds,
+            }
+        )
         if path == "/api/version":
             value = {"version": "0.40.16"}
         elif path == "/api/tags":
@@ -201,6 +209,8 @@ class FakeTransport(OllamaTransport):
         elif path == "/api/show":
             value = {"capabilities": ["completion", "vision"]}
         elif path == "/api/chat":
+            if self.chat_delay_seconds:
+                time.sleep(self.chat_delay_seconds)
             if self.fail_chat:
                 raise OllamaTransportError(
                     OllamaTransportFailureKind.TIMEOUT, "fixture timeout"
@@ -247,6 +257,7 @@ def test__workflow__runs_smoke_then_exactly_three_replicas(
         call for call in transport.calls if call["path"] == "/api/chat"
     ]
     assert len(chat_calls) == 4
+    assert all(call["read_timeout_seconds"] == 600.0 for call in chat_calls)
     assert [
         json.loads(call["body"])["options"]["seed"] for call in chat_calls
     ] == [
@@ -265,9 +276,43 @@ def test__workflow__runs_smoke_then_exactly_three_replicas(
         is LayoutModelAnnotationResolutionStatus.ADMITTED
     )
     assert result.summary["provider_chat_call_count"] == 4
+    assert result.summary["read_timeout_seconds"] == 600.0
     assert stat.S_IMODE(result.run_root.stat().st_mode) == 0o700
     assert len(list(result.run_root.glob("replica-*/raw-response.json"))) == 3
     assert stat.S_IMODE((result.run_root / "crop.png").stat().st_mode) == 0o600
+
+
+def test__workflow__emits_heartbeat_while_inference_is_pending(
+    repository_root: Path,
+    tmp_path: Path,
+    capsys: object,
+) -> None:
+    workflow = load_workflow(repository_root)
+    workflow.HEARTBEAT_INTERVAL_SECONDS = 0.001
+    case = review_case()
+    selected = scope_slice(case)
+    transport = FakeTransport(
+        case,
+        selected.scope,
+        fail_chat=True,
+        chat_delay_seconds=0.01,
+    )
+
+    workflow.execute_scope_inference(
+        case=case,
+        selected=selected,
+        parent_case_payload={"fixture": True},
+        source_manifest={"fixture": True},
+        diagnostic_parity_evidence={"matched": True},
+        artifact_root=tmp_path / "private-artifacts",
+        transport=transport,
+    )
+
+    captured = capsys.readouterr()  # type: ignore[attr-defined]
+    events = [json.loads(line)["event"] for line in captured.out.splitlines()]
+    assert events[0] == "layout_annotation_inference_started"
+    assert "layout_annotation_inference_heartbeat" in events
+    assert events[-1] == "layout_annotation_inference_finished"
 
 
 def test__workflow__stops_after_failed_smoke(

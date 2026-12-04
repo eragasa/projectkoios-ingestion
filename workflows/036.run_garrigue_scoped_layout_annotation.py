@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import sys
+import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -81,6 +82,8 @@ SMOKE_SEED: Final = 196_613
 REPLICA_SEEDS: Final = (104_729, 130_363, 155_921)
 MAXIMUM_RESPONSE_BYTES: Final = 512_000
 OUTPUT_TOKEN_BUDGET: Final = 2_048
+READ_TIMEOUT_SECONDS: Final = 600.0
+HEARTBEAT_INTERVAL_SECONDS: Final = 15.0
 SUPPORT_PATH: Final = Path(__file__).with_name(
     "035.prepare_garrigue_layout_annotation_case.py"
 )
@@ -200,14 +203,66 @@ def invoke_and_parse(
     *,
     annotator: OllamaLayoutAnnotator,
     request: LayoutAnnotationModelRequest,
+    phase: str,
 ) -> tuple[
     LayoutAnnotationModelInvocationResult,
     LayoutModelResponseParsingResult,
     int,
 ]:
     started = time.perf_counter_ns()
-    invocation = annotator.action(request=request)
+    stopped = threading.Event()
+
+    def emit_heartbeat() -> None:
+        while not stopped.wait(HEARTBEAT_INTERVAL_SECONDS):
+            elapsed_seconds = (
+                time.perf_counter_ns() - started
+            ) / 1_000_000_000.0
+            print(
+                json.dumps(
+                    {
+                        "elapsed_seconds": round(elapsed_seconds, 3),
+                        "event": "layout_annotation_inference_heartbeat",
+                        "phase": phase,
+                    },
+                    separators=(",", ":"),
+                    sort_keys=True,
+                ),
+                flush=True,
+            )
+
+    print(
+        json.dumps(
+            {
+                "event": "layout_annotation_inference_started",
+                "phase": phase,
+                "timeout_seconds": READ_TIMEOUT_SECONDS,
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        ),
+        flush=True,
+    )
+    heartbeat = threading.Thread(target=emit_heartbeat, daemon=True)
+    heartbeat.start()
+    try:
+        invocation = annotator.action(request=request)
+    finally:
+        stopped.set()
+        heartbeat.join()
     elapsed = time.perf_counter_ns() - started
+    print(
+        json.dumps(
+            {
+                "elapsed_seconds": round(elapsed / 1_000_000_000.0, 3),
+                "event": "layout_annotation_inference_finished",
+                "phase": phase,
+                "status": invocation.status,
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        ),
+        flush=True,
+    )
     parsing = LayoutModelResponseParser().action(
         request=LayoutModelResponseParsingRequest(invocation=invocation)
     )
@@ -246,6 +301,7 @@ def execute_scope_inference(
         SMOKE_SEED,
         REPLICA_SEEDS,
         OUTPUT_TOKEN_BUDGET,
+        READ_TIMEOUT_SECONDS,
     )
     artifact_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     artifact_root.chmod(0o700)
@@ -282,7 +338,7 @@ def execute_scope_inference(
         transport=transport,
         context_tokens=16_384,
         output_tokens=OUTPUT_TOKEN_BUDGET,
-        read_timeout_seconds=300.0,
+        read_timeout_seconds=READ_TIMEOUT_SECONDS,
     )
     smoke_request = model_request(
         case=case,
@@ -295,6 +351,7 @@ def execute_scope_inference(
     smoke_invocation, smoke_parsing, smoke_elapsed = invoke_and_parse(
         annotator=annotator,
         request=smoke_request,
+        phase="smoke",
     )
     persist_invocation(
         directory=run_root / "smoke",
@@ -324,6 +381,7 @@ def execute_scope_inference(
             invocation, parsing, elapsed = invoke_and_parse(
                 annotator=annotator,
                 request=request,
+                phase=f"replica-{replica_index}",
             )
             invocation_values.append(invocation)
             parsing_values.append(parsing)
@@ -365,7 +423,8 @@ def execute_scope_inference(
         "prompt_id": prompt.prompt_id,
         "prompt_utf8_byte_length": prompt.utf8_byte_length,
         "output_token_budget": OUTPUT_TOKEN_BUDGET,
-        "read_timeout_seconds": 300.0,
+        "read_timeout_seconds": READ_TIMEOUT_SECONDS,
+        "heartbeat_interval_seconds": HEARTBEAT_INTERVAL_SECONDS,
         "resource_id": resource.resource_id,
         "smoke_seed": SMOKE_SEED,
         "smoke_invocation_id": smoke_invocation.invocation_id,

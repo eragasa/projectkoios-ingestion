@@ -130,6 +130,28 @@ def _request() -> OllamaInferenceRequest:
     )
 
 
+def test__configuration_accepts_authorized_ten_minute_timeout_only() -> None:
+    configuration = OllamaInferenceConfiguration(
+        endpoint="http://127.0.0.1:11434",
+        model_name=_MODEL,
+        expected_model_digest=_DIGEST,
+        expected_runtime_version="0.12.3",
+        required_capabilities=("vision",),
+        read_timeout_seconds=600.0,
+    )
+
+    assert configuration.read_timeout_seconds == 600.0
+    with pytest.raises(ValueError):
+        OllamaInferenceConfiguration(
+            endpoint="http://127.0.0.1:11434",
+            model_name=_MODEL,
+            expected_model_digest=_DIGEST,
+            expected_runtime_version="0.12.3",
+            required_capabilities=("vision",),
+            read_timeout_seconds=600.001,
+        )
+
+
 def test__public_api_is_versioned_and_imports_no_ingestion_namespace() -> None:
     assert OLLAMA_INFERENCE_API_VERSION == "1.0"
     code = (
