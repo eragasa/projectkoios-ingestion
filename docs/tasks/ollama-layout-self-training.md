@@ -72,6 +72,32 @@ Reusable retained-record boundaries follow the ksdft2effmass pattern:
 `to_json`/`from_json` methods, concrete records own exact mappings, and
 `StrWireEnum` owns explicit ordinary-Enum string labels.
 
+## Long-term annotation and training boundaries
+
+The model/review boundary and training boundary require distinct contracts:
+
+1. The model-facing review contract remains a compact correction delta against
+   one immutable deterministic parent layout. `no_failure_observed` carries no
+   annotations, `correction_proposed` carries changed regions or order edges,
+   and `failure_observed` carries at least one failure annotation. The model
+   must not restate unchanged parent evidence.
+2. The training-facing contract is a complete, self-contained dense target.
+   A deterministic materializer combines an admitted correction delta with its
+   immutable parent layout and writes a new derived artifact; it never mutates
+   the parent.
+3. Training consumes only policy-admitted, resolved, densely materialized
+   artifacts with exact parent, candidate, resolution, materialization, source,
+   and rights provenance. It never consumes raw model responses or unresolved
+   deltas directly.
+4. Label completeness, observed failure, evidence authorship, resolution, and
+   admission are separate axes. A negative training example may contain a
+   complete target identical to the parent while recording that no failure was
+   observed.
+
+The dense training-target contract and deterministic materializer are later
+work. Their design does not authorize admission, training, deterministic-layout
+mutation, or publication in the current tranche.
+
 ## Later phases
 
 1. Construct and replay the Garrigue `LayoutReviewCase` using exact

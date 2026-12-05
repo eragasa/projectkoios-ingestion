@@ -82,6 +82,28 @@ def test__LayoutAnnotationModelScope__bounds_indexed_response_schema() -> None:
     assert failure_properties["region_indexes"]["maxItems"] == 1
 
 
+def test__LayoutAnnotationModelPrompt__states_delta_outcome_invariants() -> (
+    None
+):
+    _, _, _, case = LayoutReviewFixture().prepared_case()
+    prompt = LayoutAnnotationModelPrompt.create(case=case, scope=model_scope())
+
+    assert prompt.prompt_version == "layout-annotation-indexed-scope-v4"
+    assert "Emit corrections only" in prompt.text
+    assert (
+        "no_failure_observed: regions, order_edges, and failures must all be "
+        "empty."
+    ) in prompt.text
+    assert (
+        "correction_proposed: regions or order_edges must contain a correction."
+        in prompt.text
+    )
+    assert (
+        "failure_observed: failures must contain at least one failure "
+        "annotation."
+    ) in prompt.text
+
+
 def test__LayoutAnnotationModelScope__maps_crop_and_full_page_boxes() -> None:
     scope = model_scope()
 

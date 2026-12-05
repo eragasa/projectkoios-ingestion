@@ -29,8 +29,8 @@ class LayoutAnnotationModelPrompt(AbstractImmutableDataObject):
     """Retain exact indexed crop-scoped prompt text and schema lineage."""
 
     CONTRACT_NAME: ClassVar[str] = "layout-annotation-model-prompt"
-    CONTRACT_VERSION: ClassVar[str] = "3.0"
-    PROMPT_VERSION: ClassVar[str] = "layout-annotation-indexed-scope-v3"
+    CONTRACT_VERSION: ClassVar[str] = "4.0"
+    PROMPT_VERSION: ClassVar[str] = "layout-annotation-indexed-scope-v4"
     TEMPLATE: ClassVar[str] = """Project Koios scoped layout annotation task.
 Prompt version: {prompt_version}
 Evidence status: model_authored_non_authoritative.
@@ -41,6 +41,11 @@ All region boxes use crop-local pixel-edge coordinates.
 Return only one compact JSON object satisfying the response schema.
 Do not use Markdown, explanations, unknown fields, or repeated references.
 Do not claim human review, authority, or replacement of the parent layout.
+Emit corrections only; never restate unchanged parent evidence.
+Outcome rules are semantic requirements in addition to the JSON schema:
+- no_failure_observed: regions, order_edges, and failures must all be empty.
+- correction_proposed: regions or order_edges must contain a correction.
+- failure_observed: failures must contain at least one failure annotation.
 Scope manifest:
 {manifest}
 Response schema:
