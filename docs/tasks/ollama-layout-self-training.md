@@ -62,10 +62,19 @@ returned a JSON response. A separately authorized 600-second smoke emitted
 `done_reason=stop`, 1,853 prompt tokens, and 1,479 generated tokens. Strict
 parsing rejected it as `invalid_annotation`: the response declared
 `no_failure_observed` while carrying 12 corrected regions and six reading-order
-edges. No candidate, replicas, or resolution were produced.
-Exactly three replicas run only when the smoke invocation completes and parses. It stops
-before additional scopes, human review, weak-label admission, training, UI/API
-work, or deterministic-layout mutation.
+edges. Prompt v4 then stated the correction-only outcome invariants explicitly.
+Its first execution stopped during preflight because the local Ollama runtime
+had changed from 0.40.16 to 0.40.20; that resource-mismatch run remains negative
+evidence and made no chat call. After pinning the observed 0.40.20 runtime while
+retaining the exact model digest, one prompt-v4 smoke completed after
+92.618292584 seconds with `done_reason=stop`, 1,928 prompt tokens, and 1,324
+generated tokens. It still declared `no_failure_observed` while restating 12
+regions, so strict parsing again rejected it as `invalid_annotation`. No
+candidate, replicas, or resolution were produced.
+
+Exactly three replicas run only when the smoke invocation completes and parses.
+The workflow stops before additional scopes, human review, weak-label
+admission, training, UI/API work, or deterministic-layout mutation.
 
 Reusable retained-record boundaries follow the ksdft2effmass pattern:
 `BaseTypedRecord` owns final `to_dict`/`from_dict` and
