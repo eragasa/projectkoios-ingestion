@@ -171,6 +171,7 @@ class FakeTransport(OllamaTransport):
     scope: LayoutAnnotationModelScope
     fail_chat: bool = False
     chat_delay_seconds: float = 0.0
+    runtime_version: str = "0.40.20"
     calls: list[dict[str, object]] = field(default_factory=list)
 
     def request(
@@ -192,7 +193,7 @@ class FakeTransport(OllamaTransport):
             }
         )
         if path == "/api/version":
-            value = {"version": "0.40.16"}
+            value = {"version": self.runtime_version}
         elif path == "/api/tags":
             value = {
                 "models": [
@@ -313,6 +314,29 @@ def test__workflow__emits_heartbeat_while_inference_is_pending(
     assert events[0] == "layout_annotation_inference_started"
     assert "layout_annotation_inference_heartbeat" in events
     assert events[-1] == "layout_annotation_inference_finished"
+
+
+def test__workflow__preflight_failure_records_zero_chat_calls(
+    repository_root: Path,
+    tmp_path: Path,
+) -> None:
+    workflow = load_workflow(repository_root)
+    case = review_case()
+    selected = scope_slice(case)
+    transport = FakeTransport(case, selected.scope, runtime_version="0.40.19")
+
+    result = workflow.execute_scope_inference(
+        case=case,
+        selected=selected,
+        parent_case_payload={"fixture": True},
+        source_manifest={"fixture": True},
+        diagnostic_parity_evidence={"matched": True},
+        artifact_root=tmp_path / "private-artifacts",
+        transport=transport,
+    )
+
+    assert not any(call["path"] == "/api/chat" for call in transport.calls)
+    assert result.summary["provider_chat_call_count"] == 0
 
 
 def test__workflow__stops_after_failed_smoke(

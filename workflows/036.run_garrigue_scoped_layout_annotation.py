@@ -77,7 +77,7 @@ MODEL_VERSION: Final = "9b"
 MODEL_DIGEST: Final = (
     "6488c96fa5faab64bb65cbd30d4289e20e6130ef535a93ef9a49f42eda893ea7"
 )
-OLLAMA_VERSION: Final = "0.40.16"
+OLLAMA_VERSION: Final = "0.40.20"
 SMOKE_SEED: Final = 196_613
 REPLICA_SEEDS: Final = (104_729, 130_363, 155_921)
 MAXIMUM_RESPONSE_BYTES: Final = 512_000
@@ -267,6 +267,18 @@ def invoke_and_parse(
         request=LayoutModelResponseParsingRequest(invocation=invocation)
     )
     return invocation, parsing, elapsed
+
+
+def provider_chat_was_called(
+    invocation: LayoutAnnotationModelInvocationResult,
+) -> bool:
+    """Return whether provider evidence shows that chat execution began."""
+    if invocation.status is LayoutAnnotationModelInvocationStatus.COMPLETE:
+        return True
+    return invocation.failure_code is not None and (
+        invocation.failure_code.startswith("ollama.chat.")
+        or invocation.failure_code.startswith("ollama.postflight.")
+    )
 
 
 def execute_scope_inference(
@@ -485,7 +497,10 @@ def execute_scope_inference(
         "authority": "model_authored_non_authoritative",
         "human_review_status": "not_performed",
         "weak_label_admission": "not_performed",
-        "provider_chat_call_count": 1 + len(replica_invocations),
+        "provider_chat_call_count": sum(
+            provider_chat_was_called(item)
+            for item in (smoke_invocation, *replica_invocations)
+        ),
     }
     summary_path = run_root / "summary.json"
     write_private(summary_path, canonical_bytes(summary))
