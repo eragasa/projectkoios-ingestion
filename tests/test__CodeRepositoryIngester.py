@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from projectkoios.chunking import LineChunker
 from projectkoios.ingestion import CodeRepositoryIngester
+from projectkoios.ingestion.chunking import LineChunker
 from projectkoios.repositories.code import CodeRepository, CodeRepositoryLoader
 
 

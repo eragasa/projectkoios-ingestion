@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 
-from projectkoios.chunking import TextChunk
+from projectkoios.ingestion.chunking import TextChunk
 
 
 class ChunkIndexWriter(ABC):

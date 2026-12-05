@@ -49,7 +49,7 @@ layout-reading-order = [
 ]
 
 [tool.uv.sources]
-projectkoios = { git = "https://github.com/eragasa/projectkoios.git", rev = "233f36900b9b44c943ecc5e27f2968ad4bee97ad" }
+projectkoios = { git = "https://github.com/eragasa/projectkoios.git", rev = "68234f6210496d820eb927b80bd32b347568fff4" }
 snakes = { git = "https://github.com/eragasa/projectkoios-snakes.git", rev = "72dbb1dbf0a91349faca21ceb660923cc442a8e9" }
 
 [tool.pytest.ini_options]

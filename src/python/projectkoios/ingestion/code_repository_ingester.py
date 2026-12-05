@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from projectkoios.chunking import LineChunker, TextChunk
+from projectkoios.ingestion.chunking import LineChunker, TextChunk
 from projectkoios.repositories.code import (
     CodeRepository,
     CodeRepositoryLoader,
